@@ -12,7 +12,12 @@
 - Removed the subcell workflow, it was out of date
 - Cellprofiler features now published as parquet files aggregated per plate (when cpr_no_zip=false (default))
 
-
+### Installation & dependencies
+- Now support a single enviromenent
+- Updated to Python 3.11
+- Updated cellprofiler to 5.0, nightly build
+- Eased install process, added enviroment.yml
+- Migrated from AICSimageio to bioio
 
 ### Input & parameter changes
 - Dropped `-entry` (no longer supported by NF > 26.04), added `--workflow` to control which workflow gets executed
@@ -54,6 +59,7 @@
 
 ## Documentation:
 - Fixed small documentation issues that didn't match actual behaviour
+- Documentation hosted on trynkalab.github.io instead of wiki
 
 
 # Version pre X
