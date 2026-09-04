@@ -11,9 +11,14 @@ dependencies:
   - pip:
       - --extra-index-url https://download.pytorch.org/whl/cu126
       - torch
+      # Once released on PyPi use version 0.2.0, currently 0.1.4 is the latest
       - git+https://github.com/TrynkaLab/tglow-core.git@bioio-migration
-      - clij2-fft
+      # Use a fork of clij2-fft that has been modified to work with our cluster, as we
+      # found some issues with initializing the GPU context
+      # Your milage may vary, but can try the offical PyPi version if that works for you.
+      - git+https://github.com/TrynkaLab/clij2-fft.git@master#subdirectory=python
       - RedLionfish
       - cellpose==3.0.8
       - h5py
+      - basicpy>=2.0.0
       - CellProfiler-nightly==5.0.0.dev690
