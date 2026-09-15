@@ -17,6 +17,8 @@ process measure_intensity {
     input:
         tuple val(well), path(images, stageAs: "input_images/*")
         val outdir
+        path intensity_mask
+        path extra_args
     output:
         tuple val(well), path("${well.relpath}/*.parquet"), emit: measurements
     script:
@@ -24,17 +26,21 @@ process measure_intensity {
         mkdir -p input/${well.relpath}
         ln -s \$(pwd)/input_images/* input/${well.relpath}/
 
-        measure_intensity_features.py \
-        --input input \
+        measure_intensity_features_with_debris.py \
+        --path input/${well.relpath} \
         --plate ${well.plate} \
         --well ${well.well} \
-        --output ./
+        --output-dir ./ \
+        --intensity-mask "\$(cat $intensity_mask)" \
+        \$(cat $extra_args) \
+        --output-format parquet
         """
     stub:
         """
         mkdir -p ${well.relpath}
         touch ${well.relpath}/object_features.parquet
         touch ${well.relpath}/image_features.parquet
+        touch ${well.relpath}/debris_statistics.parquet
         """
 }
 

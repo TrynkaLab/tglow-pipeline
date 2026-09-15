@@ -4,6 +4,8 @@
 
 ## Major changes:
 
+SCALING ONLY WORKS WITH 2 CYCLES ATM
+
 ### General changes
 - Reworked the scaling workflow, which should now be broadly automated rather than relying on two pipeline runs
 - Updated syntax to support the latest Nextflow (26.04), which enforces strict syntax by default; required a lot of refactoring

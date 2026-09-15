@@ -249,7 +249,7 @@ workflow run_pipeline {
                 params.sc_scale_slope,
                 params.sc_scale_bias,
                 params.sc_control_list,
-                params.sc_channel_map
+                file(params.sc_channel_map ?: "NO_CHANNEL_MAP")
             )
 
             scaling_file = estimate_scaling_factors.out.scaling_file

@@ -1,5 +1,42 @@
 #!/usr/bin/env nextflow
 
+// Resolve a channel_map's plate/original-channel numbering (see the manifest's own
+// convention) into the final, cycle-merged channel indices calculate_scaling_factors
+// and measure_intensity actually need - see update_channel_map.py.
+process update_channel_map {
+    label "tiny"
+
+    conda params.rn_conda_env
+    container params.rn_container
+
+    input:
+        path channel_map
+        path channel_indices
+        path manifest
+        path manifest_registration
+    output:
+        path "updated_channel_map.tsv", emit: updated_channel_map
+        path "intensity_mask.txt", emit: intensity_mask
+        path "measure_intensity_extra_args.txt", emit: extra_args
+    script:
+        """
+        update_channel_map.py \
+        --channel_map $channel_map \
+        --channel_indices $channel_indices \
+        --manifest $manifest \
+        --manifest_registration $manifest_registration \
+        --output_channel_map updated_channel_map.tsv \
+        --output_intensity_mask intensity_mask.txt \
+        --output_extra_args measure_intensity_extra_args.txt
+        """
+    stub:
+        """
+        touch updated_channel_map.tsv
+        echo "0:cell" > intensity_mask.txt
+        echo "--ref-nucl-channel 0 --qry-nucl-channel 0 --display-percentile 0:99.9" > measure_intensity_extra_args.txt
+        """
+}
+
 // Determine scaling factors and sigmoid bias/slope from per-plate object/image intensity
 // parquet files (produced by measure_intensity, aggregated per-plate by stage_as_plate).
 process calculate_scaling_factors {

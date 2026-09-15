@@ -41,7 +41,7 @@
         },
         "sc_channel_map": {
           "type": "string",
-          "description": "Channel map TSV for calculate_scaling_factors (sc_autoscale) - extends channel_indices.tsv with rep_features_dynamic/rep_features_offset/rep_features_scale_lower/rep_features_scale_upper/control_population columns (and optional skip_scaling/skip_sigmoid/skip_plate_offsets booleans) describing which measured intensity feature to use for each channel's dynamic range / plate offset / sigmoid fit. Optional - if null, a dynamic-range-only channel_map is auto-built from sc_autoscale_q1.",
+          "description": "Channel map TSV, also used by measure_intensity for --intensity-mask. Columns: plate, channel, name, rep_features_dynamic, rep_features_offset, rep_features_scale_lower, rep_features_scale_upper, control_population, measure_in (optional skip_scaling/skip_sigmoid/skip_plate_offsets booleans too). channel is the ORIGINAL per-plate channel number (matching the main manifest's own convention, 1-indexed) - not the final cycle-merged index - optionally suffixed ':in'/':ex' to reference the inclusive/exclusive channel demultiplexed from masking that channel. plate says which manifest plate a row's channel belongs to. measure_in is 'cell' or 'nucleus' (default 'cell'), and drives which mask measure_intensity averages that channel's pixels over. update_channel_map resolves these into final indices against finalize's channel_indices.tsv before calculate_scaling_factors/measure_intensity run. Optional - if null, a dynamic-range-only channel_map is auto-built from sc_autoscale_q1 for scaling, and every channel defaults to measure_in=cell.",
           "format": "file-path",
           "mimetype": "text/tab-separated-values"
         },

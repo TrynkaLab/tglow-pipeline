@@ -13,7 +13,9 @@ workflow estimate_scaling_factors {
         sc_scale_slope
         sc_scale_bias
         sc_control_list
-        sc_channel_map
+        sc_channel_map  // a channel emitting the resolved channel_map path (or a NO_CHANNEL_MAP
+                        // sentinel path) - callers are responsible for that resolution, since
+                        // finalize_images.nf needs to route through update_channel_map first.
     main:
 
         // Get scaling string
@@ -49,7 +51,7 @@ workflow estimate_scaling_factors {
             calc_out = calculate_scaling_factors(
                 images_ready,
                 plate_dirs,
-                Channel.value(file(sc_channel_map ?: "NO_CHANNEL_MAP")),
+                sc_channel_map,
                 Channel.value(file(sc_control_list ?: "NO_CONTROLS"))
             )
 

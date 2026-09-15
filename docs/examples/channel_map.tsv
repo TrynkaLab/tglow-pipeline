@@ -1,0 +1,5 @@
+plate	channel	name	rep_features_dynamic	rep_features_offset	rep_features_scale_lower	rep_features_scale_upper	control_population	measure_in
+P1	2	GFP	max	mean	background_mean	mean	negctrl	cell
+P1	1:in	DAPI_nuclear	max	mean	background_mean	mean	negctrl	nucleus
+P1	1:ex	DAPI_cytoplasmic	max	mean	background_mean	mean	negctrl	cell
+P2	2	GFP_cycle2	max	mean	background_mean	mean	negctrl	cell

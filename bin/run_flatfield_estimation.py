@@ -527,7 +527,7 @@ class FlatFieldTrainer():
                 thresh_raw = threshold_multiotsu(thresh_img, classes=2, nbins=5000)[0]
                 thresh = (thresh_raw/float32max) * unit16max
 
-                # Scale down the threshold by 2x to make it more lenient
+                # Scale down the threshold by 4x to make it more lenient
                 thresh = thresh/4
                 
                 #log.info(f"Otsu tresh/4: {thresh} ({thresh_raw})")

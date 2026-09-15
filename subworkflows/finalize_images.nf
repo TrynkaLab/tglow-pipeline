@@ -2,6 +2,7 @@
 
 include { finalize; rescale; index_cellcrops; index_cellcrops_csv; cellcrops } from '../processes/finalize.nf'
 include { measure_intensity; stage_as_plate } from '../processes/intensity.nf'
+include { update_channel_map } from '../processes/scaling.nf'
 include { index_images as index_unscaled; index_images as index_scaled } from '../processes/staging.nf'
 include { estimate_scaling_factors } from './scaling_factors.nf'
 include { asBoolean } from '../lib/utils.nf'
@@ -130,9 +131,32 @@ workflow finalize_images {
                             finalize_fp.plate)
         }
 
+        // Resolve the (optional) channel_map's plate/original-channel numbering into
+        // final indices before measuring - measure_intensity needs --intensity-mask/
+        // --ref-nucl-channel/--qry-nucl-channel either way, so this runs unconditionally,
+        // not just when sc_channel_map is actually set (update_channel_map.py defaults
+        // everything to "cell" when it isn't). finalize_out.channel_indices emits one
+        // (identical) file per well - .first() just needs one representative copy, same
+        // assumption calculate_scaling_factors already makes that channel_map is global
+        // across the whole run.
+        update_channel_map(
+            Channel.value(file(sc_channel_map ?: "NO_CHANNEL_MAP")),
+            finalize_out.channel_indices.first(),
+            Channel.value(file(params.rn_manifest)),
+            Channel.value(file(params.rn_manifest_registration ?: "NO_REGISTRATION_MANIFEST"))
+        )
+
+        // calculate_scaling_factors should still see the "no channel_map" sentinel as-is
+        // when sc_channel_map isn't set - update_channel_map's own output in that case is
+        // a real (but empty) file, which would otherwise be mistaken downstream for a
+        // real channel_map.
+        scaling_channel_map = (sc_channel_map != null) ? update_channel_map.out.updated_channel_map : file("NO_CHANNEL_MAP")
+
         // Always measure these images, even when no scaling is requested, to
         // support a future QC step
-        measure_intensity(finalize_out.processed_output, finalize_subdir)
+        measure_intensity(finalize_out.processed_output, finalize_subdir,
+                           update_channel_map.out.intensity_mask,
+                           update_channel_map.out.extra_args)
 
         //------------------------------------------------------------------------
         // Block 2: default path, use cached images to determine scaling factors
@@ -172,7 +196,7 @@ workflow finalize_images {
                     sc_scale_slope,
                     sc_scale_bias,
                     sc_control_list,
-                    sc_channel_map
+                    scaling_channel_map
                 )
                 scaling_file = estimate_scaling_factors.out.scaling_file
                 slope_file = estimate_scaling_factors.out.slope_file
