@@ -64,10 +64,11 @@ def load_channel_map(path):
     entirely, or blank per row, both default to False):
     - skip_scaling: force scale_factor=1 for this channel regardless of what
       dynamic_range_feature/plate_offset_feature would otherwise compute.
-    - skip_sigmoid: always use the "no soft-threshold" sigmoid fallback for
-      this channel, regardless of whether sigmoid_lower_feature/upper are
-      set (e.g. brightfield, where dynamic-range scaling is still measured
-      but a sigmoid threshold isn't meaningful).
+    - skip_sigmoid: omit this channel from sigmoid_bias.txt/sigmoid_slope.txt
+      entirely, regardless of whether sigmoid_lower_feature/upper are set
+      (e.g. brightfield, where dynamic-range scaling is still measured but a
+      sigmoid threshold isn't meaningful) - rescale_images.py already applies
+      plain unweighted scaling to any channel missing from those files.
     - skip_plate_offsets: ignore the control-derived plate_offset for this
       channel (forced to 1 for every plate) -- the channel is still scaled to
       its measured dynamic range, just without cross-plate relative
@@ -93,9 +94,10 @@ def build_dynamic_range_channel_map(cell_df, q1):
     cycle-merged channel count - see channel_indices.tsv), so channel N maps to
     channel_indices' 0-indexed `channel` == N - 1. Only dynamic_range_feature is
     populated; plate_offset_feature/sigmoid_lower_feature/sigmoid_upper_feature/
-    control_population are left blank, which makes compute_plate_offsets/
-    compute_sigmoid_params fall back to plate_offset=1.0 and the "always ~1"
-    sigmoid curve without ever touching the (absent) controls data.
+    control_population are left blank, which makes compute_plate_offsets fall
+    back to plate_offset=1.0 and compute_sigmoid_params omit every channel from
+    sigmoid_bias.txt/sigmoid_slope.txt without ever touching the (absent)
+    controls data.
     """
     channels = sorted({
         int(m.group(1))
@@ -352,11 +354,24 @@ def compute_sigmoid_params(scaling_index, channel_map, image_df, controls, plate
     each channel's control_population selects its own subset of control
     wells, rather than every channel sharing one global set.
 
-    skip_sigmoid (global, from --skip_sigmoid) forces every channel onto the
-    "always ~1" fallback regardless of sigmoid_lower_feature/upper - the
-    per-channel channel_map `skip_sigmoid` column still works independently
-    of this for finer-grained control.
+    skip_sigmoid (global, from --skip_sigmoid) omits every channel from
+    sigmoid_bias.txt/sigmoid_slope.txt regardless of sigmoid_lower_feature/
+    upper - the per-channel channel_map `skip_sigmoid` column still works
+    independently of this for finer-grained control.
+
+    Channels that are omitted this way are left as NaN in the sigmoid_bias/
+    sigmoid_slope columns rather than given a fabricated "always ~1" curve -
+    _write_channel_value_file drops NaN rows, and rescale_images.py already
+    treats a channel missing from those files as plain unweighted scaling, so
+    the net effect is identical without writing numbers that look like a real
+    fit.
     """
+    # Ensure the columns exist even if every channel below is omitted (e.g. no
+    # channel_map given at all), so downstream .isna()/_write_channel_value_file
+    # calls don't KeyError on a never-created column.
+    scaling_index["sigmoid_bias"] = scaling_index.get("sigmoid_bias", np.nan)
+    scaling_index["sigmoid_slope"] = scaling_index.get("sigmoid_slope", np.nan)
+
     controls_for = _controls_by_population(image_df, controls, plate_col)
 
     for _, ch_row in channel_map.iterrows():
@@ -367,13 +382,7 @@ def compute_sigmoid_params(scaling_index, channel_map, image_df, controls, plate
 
         if skip_sigmoid or pd.isna(lower_feature) or _to_bool(ch_row.get("skip_sigmoid")):
             # No feature set, or sigmoid explicitly disabled (e.g. brightfield):
-            # fall back to a curve that always evaluates ~1
-            par = sigmoid_params(-99, 1, tol=1e-16)
-            scaling_index.loc[mask, "sigmoid_bias"] = par["bias"]
-            scaling_index.loc[mask, "sigmoid_slope"] = par["slope"]
-            scaling_index.loc[mask, "sigmoid_tol"] = par["tol"]
-            scaling_index.loc[mask, "sigmoid_x1"] = -99
-            scaling_index.loc[mask, "sigmoid_x2"] = 1
+            # leave sigmoid_bias/slope unset for this channel - see docstring.
             continue
 
         control_population = ch_row.get("control_population")
@@ -441,13 +450,21 @@ def compute_channel_medians(scaling_index):
 
 
 def _write_channel_value_file(scaling_index, column, path):
-    """Write '<plate>_ch<channel>=<value>' tokens, space separated on one line (R lines 322-334)."""
+    """Write '<plate>_ch<channel>=<value>' tokens, space separated on one line (R lines 322-334).
+
+    Rows where `column` is NaN (e.g. a channel omitted from sigmoid fitting -
+    see compute_sigmoid_params) are dropped rather than serialized as the
+    literal string "nan", so the file only ever contains real values - it may
+    end up empty, which rescale_images.py already treats the same as every
+    channel being absent (plain unweighted scaling).
+    """
+    valid = scaling_index[scaling_index[column].notna()]
     tokens = (
-        scaling_index["ref_plate"].astype(str)
+        valid["ref_plate"].astype(str)
         + "_ch"
-        + scaling_index["channel"].astype(str)
+        + valid["channel"].astype(str)
         + "="
-        + scaling_index[column].astype(str)
+        + valid[column].astype(str)
     )
     with open(path, "w") as fh:
         fh.write(" ".join(tokens))
@@ -491,10 +508,12 @@ def main():
             raise RuntimeError("--q1 is required when --channel_map is omitted (dynamic-range-only mode)")
         channel_map = build_dynamic_range_channel_map(cell_df, args.q1)
 
-    # controls stays None when --controls is omitted - compute_plate_offsets/
-    # compute_sigmoid_params (via _merge_controls) then fall back to
-    # plate_offset=1.0 / the sigmoid "always ~1" curve for every channel, even
-    # one with plate_offset_feature/scale_lower set in an explicit channel_map.
+    # controls stays None when --controls is omitted - compute_plate_offsets
+    # then falls back to plate_offset=1.0, and compute_sigmoid_params's
+    # control-quantile merge comes back empty, leaving sigmoid_bias/slope
+    # unset (omitted from sigmoid_bias.txt/sigmoid_slope.txt) for every
+    # channel, even one with plate_offset_feature/sigmoid_lower_feature set
+    # in an explicit channel_map.
     controls = load_controls(args.controls) if args.controls is not None else None
 
     plates = sorted(set(cell_df[args.plate_col].astype(str)) | set(image_df[args.plate_col].astype(str)))
