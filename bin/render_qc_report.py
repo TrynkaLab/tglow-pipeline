@@ -1,8 +1,9 @@
 #!/usr/bin/env python
 
-"""Build the self-contained QC report HTML page (Tab 1 always, tabs 2-6 optional -
-see subworkflows/qc_report.nf for which artifacts get passed for which tabs). Thin
-CLI wrapper - all the actual work is in tglow.qc.render.build_report.
+"""Build the self-contained QC report HTML page (Tab 1 always, tabs 2/5/7 self-gate
+on their source columns, tabs 3/4/6 are optional - see subworkflows/qc_report.nf for
+which artifacts get passed for which tabs). Thin CLI wrapper - all the actual work is
+in tglow.qc.render.build_report.
 
 Nextflow passes disabled optional inputs as placeholder paths (e.g. file("NO_X")),
 following the same convention used throughout the rest of the pipeline - a
@@ -42,6 +43,8 @@ def main(args):
         qc_registration_pattern=args.qc_registration_pattern,
         qc_plate_format=args.qc_plate_format,
         qc_n_sample_registration=args.qc_n_sample_registration,
+        qc_debris_max_pct=args.qc_debris_max_pct,
+        qc_debris_min_ratio=args.qc_debris_min_ratio,
         show_flatfield=args.show_flatfield,
         flatfields_dir=resolve_optional(args.flatfields_dir),
         ff_global_flatfield=args.ff_global_flatfield,
@@ -65,6 +68,10 @@ if __name__ == "__main__":
     parser.add_argument("--qc_registration_pattern", default="registration_corr")
     parser.add_argument("--qc_plate_format", default="auto")
     parser.add_argument("--qc_n_sample_registration", type=int, default=10)
+
+    # Tab 7: debris
+    parser.add_argument("--qc_debris_max_pct", type=float, default=10.0, help="Max ch<N>__debris_percentage for an image to count as passed")
+    parser.add_argument("--qc_debris_min_ratio", type=float, default=1.2, help="Min ch<N>__threshold_mean_ratio for an image to count as passed")
 
     # Tab 2: registration
     parser.add_argument("--registration_manifest", default=None, help="rn_manifest_registration.tsv path, or a NO_X placeholder")

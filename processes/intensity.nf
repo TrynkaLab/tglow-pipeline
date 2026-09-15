@@ -41,7 +41,6 @@ process measure_intensity {
         mkdir -p ${well.relpath}
         touch ${well.relpath}/object_features.parquet
         touch ${well.relpath}/image_features.parquet
-        touch ${well.relpath}/debris_statistics.parquet
         """
 }
 

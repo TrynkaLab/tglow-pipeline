@@ -3,15 +3,17 @@
 """
 TGlow image and cell measurement pipeline.
 
-Outputs (written as object_features/image_features/debris_statistics
-parquet/csv files, one row per object/image with per-channel stats as
-ch{N}__{stat} columns, N 1-indexed over the final, cycle-merged channel
-count - see channel_indices.tsv/build_object_features_wide et al. below)
+Outputs (written as object_features/image_features parquet/csv files, one
+row per object/image with per-channel stats as ch{N}__{stat} columns, N
+1-indexed over the final, cycle-merged channel count - see
+channel_indices.tsv/build_object_features_wide et al. below)
 -------
 object_features
     Cell-level measurements, one row per cell. Per channel:
-    ch{N}__mean, ch{N}__median, ch{N}__min, ch{N}__max,
-    ch{N}__registration_corr.
+    ch{N}__mean, ch{N}__median, ch{N}__min, ch{N}__max. Registration
+    correlation is reported once per cell (not per channel) as
+    ch{ref}_ch{qry}__registration_corr, ref/qry being the 1-indexed
+    --ref-nucl-channel/--qry-nucl-channel pair.
 
 image_features
     Image-level measurements, one row per field. Per channel, for the
@@ -23,12 +25,14 @@ image_features
     ch{N}__background_mean_dbrm). Also n_cells_reg_corr_pass (per field, not
     per channel).
 
-debris_statistics
-    Debris-related image-level statistics, one row per field. Per channel:
-    ch{N}__threshold, ch{N}__mean_intensity, ch{N}__threshold_mean_ratio,
-    ch{N}__debris_percentage, ch{N}__ori_cell_mask_covered_percent,
-    ch{N}__cell_mask_covered_percent. method/cellmask_expansion are plain
-    (non-pivoted) columns, constant for a given run.
+    Debris statistics are merged directly into this file (one row per field,
+    same key as everything else here) rather than written as a separate
+    debris_statistics parquet/csv - see build_debris_statistics_wide. Per
+    channel: ch{N}__threshold, ch{N}__mean_intensity,
+    ch{N}__threshold_mean_ratio, ch{N}__debris_percentage,
+    ch{N}__ori_cell_mask_covered_percent, ch{N}__cell_mask_covered_percent.
+    method/cellmask_expansion are plain (non-pivoted) columns, constant for a
+    given run.
 """
 
 import argparse
@@ -1095,31 +1099,51 @@ def _pivot_channel_stats(df, meta_cols, stat_cols):
     return wide.reset_index()
 
 
-def build_object_features_wide(cell_measurement):
+def build_object_features_wide(cell_measurement, ref_nucl_channel, qry_nucl_channel):
     """Pivot cell_measurement (one row per cell x channel) to one row per cell.
 
     intensity_mean/median/min/max are renamed to bare mean/median/min/max so
     they land on ch{N}__max etc - matching sc_autoscale_q1's default ("max")
     and the same bare stat names image_features uses, rather than introducing
     a distinct ch{N}__intensity_max form calculate_scaling_factors wouldn't
-    resolve out of the box. corr_registration is renamed to registration_corr
-    (not ..._corr_registration) because calculate_scaling_factors.py's
-    filter_registration_correlation matches columns by the substring
-    "registration_corr" (its default --registration_feature_pattern); keeping
-    the field's native name/order would silently miss that match.
+    resolve out of the box.
+
+    corr_registration is measured once per cell (from ref_nucl_channel vs
+    qry_nucl_channel - see measure_cell_features), but measure_cell_features
+    stamps that same value onto every one of a cell's per-channel rows so it
+    survives the melt into cell_measurement. Pivoting it as a per-channel stat
+    like the others would produce N identical ch{N}__registration_corr
+    columns (one per measured channel, all with the same value) instead of
+    the one genuine registration pair - so it's excluded from stat_cols and
+    deduplicated back down to one row per cell here instead, reported as a
+    single ch{ref}_ch{qry}__registration_corr column (matching
+    measure_intensity_features_dummy.py's ch1_ch2__registration_corr
+    convention). "registration_corr" (not "corr_registration") keeps the
+    substring calculate_scaling_factors.py's filter_registration_correlation/
+    sc_registration_pattern (and the QC report's qc_registration_pattern)
+    match by default.
     """
     meta_cols = ["plate", "row", "col", "well", "field", "plate_well_field",
                  "cell_label", "centroid_x", "centroid_y", "area", "n_nuclei"]
-    stat_cols = ["mean", "median", "min", "max", "registration_corr"]
+    stat_cols = ["mean", "median", "min", "max"]
 
     df = cell_measurement.rename(columns={
-        "corr_registration": "registration_corr",
         "intensity_mean": "mean",
         "intensity_median": "median",
         "intensity_min": "min",
         "intensity_max": "max",
     })
-    return _pivot_channel_stats(df, meta_cols, stat_cols)
+
+    wide = _pivot_channel_stats(df, meta_cols, stat_cols)
+
+    registration_col = f"ch{ref_nucl_channel + 1}_ch{qry_nucl_channel + 1}__registration_corr"
+    registration = (
+        df[meta_cols + ["corr_registration"]]
+        .drop_duplicates(subset=meta_cols)
+        .rename(columns={"corr_registration": registration_col})
+    )
+
+    return wide.merge(registration, on=meta_cols, how="left")
 
 
 def build_image_features_wide(image_measurement):
@@ -1235,13 +1259,10 @@ def measure_well(
         stats as ch{N}__{stat} columns). See build_object_features_wide.
 
     image_features : pd.DataFrame
-        Image-level measurements, pivoted wide (one row per field). See
+        Image-level measurements, pivoted wide (one row per field), with
+        debris measurements merged in (see build_debris_statistics_wide). See
         build_image_features_wide for how the 4 background/all x
         debris_removal variants map onto column names.
-
-    debris_statistics : pd.DataFrame
-        Debris measurements, pivoted wide (one row per field). See
-        build_debris_statistics_wide.
     """
 
     # ---------------------------------------------------------
@@ -1506,24 +1527,31 @@ def measure_well(
     # ---------------------------------------------------------
     # 9. Pivot to the wide ch{N}__{stat} shape and save outputs
     # ---------------------------------------------------------
-    object_features = build_object_features_wide(cell_measurement)
+    object_features = build_object_features_wide(cell_measurement, ref_nucl_channel, qry_nucl_channel)
     image_features = build_image_features_wide(image_measurement)
+
+    # Merged in rather than written as its own file - same one-row-per-field key
+    # as image_features, and QC/downstream consumers that already load
+    # image_features get debris columns for free instead of needing a second load.
     debris_statistics_wide = build_debris_statistics_wide(debris_statistics)
+    image_features = image_features.merge(
+        debris_statistics_wide,
+        on=["plate", "row", "col", "well", "field", "plate_well_field"],
+        how="left",
+    )
 
     if output_format == "parquet":
         object_features.to_parquet(os.path.join(well_output_dir, "object_features.parquet"), index=False)
         image_features.to_parquet(os.path.join(well_output_dir, "image_features.parquet"), index=False)
-        debris_statistics_wide.to_parquet(os.path.join(well_output_dir, "debris_statistics.parquet"), index=False)
 
     elif output_format == "csv":
         object_features.to_csv(os.path.join(well_output_dir, "object_features.csv"), index=False)
         image_features.to_csv(os.path.join(well_output_dir, "image_features.csv"), index=False)
-        debris_statistics_wide.to_csv(os.path.join(well_output_dir, "debris_statistics.csv"), index=False)
 
     else:
         raise ValueError("output_format must be 'parquet' or 'csv'.")
 
-    return (object_features, image_features, debris_statistics_wide)
+    return (object_features, image_features)
 
 # ============================================================
 # Main

@@ -107,6 +107,8 @@ process qc_render_report {
         --qc_registration_pattern ${params.qc_registration_pattern} \
         --qc_plate_format ${params.qc_plate_format} \
         --qc_n_sample_registration ${params.qc_n_sample_registration} \
+        --qc_debris_max_pct ${params.qc_debris_max_pct} \
+        --qc_debris_min_ratio ${params.qc_debris_min_ratio} \
         ${show_flatfield ? "--show_flatfield" : ""} \
         --flatfields_dir ${flatfields_dir} \
         ${ff_global_flatfield ? "--ff_global_flatfield" : ""} \
