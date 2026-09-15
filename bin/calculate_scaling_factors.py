@@ -145,8 +145,15 @@ def build_scaling_index(channel_map, plates):
     return scaling_index
 
 
-def compute_dynamic_range(scaling_index, channel_map, cell_df, plate_col, q2):
-    """Per channel: total and per-plate quantile(q2) of the dynamic-range feature (R lines 147-168)."""
+def compute_dynamic_range(scaling_index, channel_map, cell_df, plate_col, q2, uint_max):
+    """Per channel: total and per-plate quantile(q2) of the dynamic-range feature (R lines 147-168).
+
+    dynamic_range_feature comes straight from measure_intensity's raw pixel-intensity
+    columns (e.g. ch{N}__max) - dividing by uint_max here brings it onto the 0-1 scale
+    scale_factor needs to be on, since rescale_stack_inplace's `stack /= factor` has no
+    rescale-back-up step afterward: a raw, un-normalized scale_factor would collapse
+    the image to ~0 once divided and rounded back to uint16.
+    """
     plates_series = cell_df[plate_col].astype(str)
 
     for _, ch_row in channel_map.iterrows():
@@ -162,9 +169,9 @@ def compute_dynamic_range(scaling_index, channel_map, cell_df, plate_col, q2):
         values = get_feature_series(cell_df, feature)
         df = pd.DataFrame({"plate": plates_series.values, feature: values})
 
-        scaling_index.loc[mask, "max_scale_total"] = df[feature].quantile(q2)
+        scaling_index.loc[mask, "max_scale_total"] = df[feature].quantile(q2) / uint_max
 
-        per_plate_q = df.groupby("plate")[feature].quantile(q2)
+        per_plate_q = df.groupby("plate")[feature].quantile(q2) / uint_max
         for plate in scaling_index.loc[mask, "ref_plate"].unique():
             if plate in per_plate_q.index:
                 key = f"{plate}-{channel}"
@@ -521,7 +528,7 @@ def main():
 
     scaling_index = build_scaling_index(channel_map, plates)
 
-    scaling_index = compute_dynamic_range(scaling_index, channel_map, cell_df, args.plate_col, args.q2)
+    scaling_index = compute_dynamic_range(scaling_index, channel_map, cell_df, args.plate_col, args.q2, args.uint_max)
 
     # Each channel's control_population picks its own subset of control wells
     # from `controls` (blank population means every control well counts).

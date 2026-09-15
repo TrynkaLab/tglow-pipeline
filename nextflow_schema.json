@@ -400,6 +400,11 @@
           "default": 0.95,
           "description": "Controls which quantile is taken across all images for chosen q1 Valid options: 0 - 1"
         },
+        "sc_uint_max": {
+          "type": "integer",
+          "default": 65535,
+          "description": "Max value of the raw intensity range - dynamic_range_feature quantiles (raw pixel intensities from measure_intensity) are divided by this so scale_factor comes out as a 0-1 ratio, matching what rescale_stack_inplace's `stack /= factor` expects (it has no rescale-back-up step afterward). Only change this if your images aren't 16-bit (e.g. 4095 for 12-bit-in-16-bit-container cameras that were never bit-shifted up)."
+        },
         "sc_registration_thresh": {
           "type": "number",
           "default": 0.6,
