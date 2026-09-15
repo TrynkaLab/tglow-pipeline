@@ -1,4 +1,4 @@
-include { validateManifestContent; validateBlacklistContent; validateRegistrationManifestContent; validateControlListContent; formatValidationErrors } from './validateInputs.nf'
+include { validateManifestContent; validateBlacklistContent; validateRegistrationManifestContent; validateControlListContent; validateChannelMapControlPopulations; formatValidationErrors } from './validateInputs.nf'
 include { asBoolean } from './utils.nf'
 
 // Sanity check the run parameters, erroring out early on invalid combinations
@@ -133,10 +133,21 @@ def checkParamsScaling(params) {
         }
     }
 
+    // Cross-check channel_map's control_population values against the control list's
+    // control_type values - needs both files, since there's nothing to check a
+    // population against without a control list (and vice versa, an unused control
+    // list without a channel_map isn't a misconfiguration worth failing on).
+    if (params.sc_channel_map != null && params.sc_control_list != null) {
+        def controlPopulationErrors = validateChannelMapControlPopulations(params.sc_channel_map, params.sc_control_list)
+        if (controlPopulationErrors) {
+            error(formatValidationErrors("sc_channel_map control_population", controlPopulationErrors))
+        }
+    }
+
     // sc_control_list and sc_channel_map are both optional: with neither set, autoscale
     // falls back to dynamic-range-only scaling (sc_autoscale_q1/q2, no plate offsets or
     // sigmoid fitting). But plate-offset correction needs a feature to average per channel,
-    // which only comes from sc_channel_map's rep_features_offset column, so sc_control_list
+    // which only comes from sc_channel_map's plate_offset_feature column, so sc_control_list
     // requires sc_channel_map to also be set.
     if (params.sc_autoscale) {
         if (params.sc_control_list != null && params.sc_channel_map == null) {

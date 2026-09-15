@@ -52,10 +52,10 @@ REQUIRED_CHANNEL_MAP_COLS = [
     "plate",
     "channel",
     "name",
-    "rep_features_dynamic",
-    "rep_features_offset",
-    "rep_features_scale_lower",
-    "rep_features_scale_upper",
+    "dynamic_range_feature",
+    "plate_offset_feature",
+    "sigmoid_lower_feature",
+    "sigmoid_upper_feature",
     "control_population",
 ]
 

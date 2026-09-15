@@ -1128,8 +1128,9 @@ def build_image_features_wide(image_measurement):
     Each field x channel has 4 variant rows: image_type in {background, all} x
     debris_removal in {False, True}. The (all, False) variant - unfiltered,
     cell-containing - gets bare stat names (ch{N}__mean, ch{N}__q99, ...), since
-    that's the direct measurement a channel_map's rep_features_* entry should
-    normally reference. The other 3 variants are namespaced: "_dbrm" appended
+    that's the direct measurement a channel_map's dynamic_range_feature/
+    plate_offset_feature/sigmoid_lower_feature/sigmoid_upper_feature entry
+    should normally reference. The other 3 variants are namespaced: "_dbrm" appended
     when debris_removal=True, "background_" prepended when image_type=="background",
     applied independently so all 4 combinations get distinct column names.
     """

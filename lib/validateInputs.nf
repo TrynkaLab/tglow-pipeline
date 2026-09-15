@@ -220,6 +220,76 @@ def validateControlListContent(String path) {
 }
 
 
+// Channel map (sc_channel_map) x control list (sc_control_list) cross-check - a
+// misspelled or non-matching control_population would otherwise only surface as a
+// silent plate_offset=1.0 fallback deep inside calculate_scaling_factors, well after
+// the run has already spent time measuring intensities. control_population is a regex
+// (fullmatch against control_type, e.g. "pos_control|neg_control" to pool two types) -
+// exact validation of the rest of channel_map's columns is left to update_channel_map.py/
+// calculate_scaling_factors.py, since channel/plate can only be resolved against
+// channel_indices.tsv, which doesn't exist yet this early.
+def validateChannelMapControlPopulations(String channelMapPath, String controlListPath) {
+    def cmLines = new File(channelMapPath).readLines()
+    if (cmLines.isEmpty()) {
+        return ["channel_map file is empty"]
+    }
+
+    def cmHeader = cmLines[0].split('\t', -1)*.trim()
+    def missingCols = (["channel", "control_population"] as Set) - (cmHeader as Set)
+    if (missingCols) {
+        return ["channel_map header is missing required column(s): ${missingCols}".toString()]
+    }
+    def cmColIndex = cmHeader.withIndex().collectEntries { name, i -> [(name): i] }
+    def hasPlateCol = cmColIndex.containsKey("plate")
+
+    def clLines = new File(controlListPath).readLines()
+    if (clLines.isEmpty()) {
+        return ["control_list file is empty"]
+    }
+    def clHeader = clLines[0].split('\t', -1)*.trim()
+    if (!clHeader.contains("control_type")) {
+        return ["control_list header is missing required column: control_type"]
+    }
+    def clColIndex = clHeader.withIndex().collectEntries { name, i -> [(name): i] }
+
+    def controlTypes = [] as Set
+    clLines.drop(1).each { line ->
+        if (line.trim().isEmpty()) return
+        def fields = line.split('\t', -1)*.trim()
+        controlTypes << fields[clColIndex.control_type]
+    }
+
+    def errors = []
+
+    cmLines.drop(1).eachWithIndex { line, i ->
+        if (line.trim().isEmpty()) return
+        def fields = line.split('\t', -1)*.trim()
+        def rowNum = i + 1
+        def controlPopulation = fields[cmColIndex.control_population]
+        def channel = fields[cmColIndex.channel]
+        def plate = hasPlateCol ? fields[cmColIndex.plate] : null
+        def context = plate ? "row ${rowNum} (plate=${plate}, channel=${channel})" : "row ${rowNum} (channel=${channel})"
+
+        // Blank = no restriction (every control well counts) - nothing to validate
+        if (isBlankish(controlPopulation)) return
+
+        try {
+            java.util.regex.Pattern.compile(controlPopulation)
+        } catch (java.util.regex.PatternSyntaxException e) {
+            errors << "${context}: control_population '${controlPopulation}' is not a valid regex - ${e.message}".toString()
+            return
+        }
+
+        def matches = controlTypes.any { it ==~ controlPopulation }
+        if (!matches) {
+            errors << "${context}: control_population '${controlPopulation}' matches no control_type in the control list (available: ${controlTypes.sort()})".toString()
+        }
+    }
+
+    return errors
+}
+
+
 def formatValidationErrors(String label, List errors) {
     if (!errors) return null
     def lines = errors.collect { "  ${it}" }.join('\n')

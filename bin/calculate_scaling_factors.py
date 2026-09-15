@@ -27,10 +27,10 @@ log.setLevel(logging.DEBUG)
 REQUIRED_CHANNEL_MAP_COLS = [
     "channel",
     "name",
-    "rep_features_dynamic",
-    "rep_features_offset",
-    "rep_features_scale_lower",
-    "rep_features_scale_upper",
+    "dynamic_range_feature",
+    "plate_offset_feature",
+    "sigmoid_lower_feature",
+    "sigmoid_upper_feature",
     "control_population",
 ]
 
@@ -53,7 +53,8 @@ def load_channel_map(path):
     """Load the channel map TSV and drop any ref_plate/plate columns.
 
     The channel map describes one reference plate/cycle's channel layout
-    (effectively channel_indices.tsv), extended with the rep_features_*/
+    (effectively channel_indices.tsv), extended with the dynamic_range_feature/
+    plate_offset_feature/sigmoid_lower_feature/sigmoid_upper_feature/
     control_population columns. It gets broadcast onto every real plate found
     in the data by build_scaling_index, so any ref_plate/plate columns it
     carries in from channel_indices.tsv are dropped here (R:
@@ -62,9 +63,9 @@ def load_channel_map(path):
     Three optional per-channel boolean columns are also recognized (missing
     entirely, or blank per row, both default to False):
     - skip_scaling: force scale_factor=1 for this channel regardless of what
-      rep_features_dynamic/rep_features_offset would otherwise compute.
+      dynamic_range_feature/plate_offset_feature would otherwise compute.
     - skip_sigmoid: always use the "no soft-threshold" sigmoid fallback for
-      this channel, regardless of whether rep_features_scale_lower/upper are
+      this channel, regardless of whether sigmoid_lower_feature/upper are
       set (e.g. brightfield, where dynamic-range scaling is still measured
       but a sigmoid threshold isn't meaningful).
     - skip_plate_offsets: ignore the control-derived plate_offset for this
@@ -90,8 +91,8 @@ def build_dynamic_range_channel_map(cell_df, q1):
 
     measure_intensity writes ch{N}__{stat} columns (N 1-indexed over the final,
     cycle-merged channel count - see channel_indices.tsv), so channel N maps to
-    channel_indices' 0-indexed `channel` == N - 1. Only rep_features_dynamic is
-    populated; rep_features_offset/rep_features_scale_lower/rep_features_scale_upper/
+    channel_indices' 0-indexed `channel` == N - 1. Only dynamic_range_feature is
+    populated; plate_offset_feature/sigmoid_lower_feature/sigmoid_upper_feature/
     control_population are left blank, which makes compute_plate_offsets/
     compute_sigmoid_params fall back to plate_offset=1.0 and the "always ~1"
     sigmoid curve without ever touching the (absent) controls data.
@@ -117,10 +118,10 @@ def build_dynamic_range_channel_map(cell_df, q1):
         rows.append({
             "channel": n - 1,
             "name": f"ch{n}",
-            "rep_features_dynamic": feature,
-            "rep_features_offset": np.nan,
-            "rep_features_scale_lower": np.nan,
-            "rep_features_scale_upper": np.nan,
+            "dynamic_range_feature": feature,
+            "plate_offset_feature": np.nan,
+            "sigmoid_lower_feature": np.nan,
+            "sigmoid_upper_feature": np.nan,
             "control_population": np.nan,
         })
 
@@ -148,7 +149,7 @@ def compute_dynamic_range(scaling_index, channel_map, cell_df, plate_col, q2):
 
     for _, ch_row in channel_map.iterrows():
         channel = ch_row["channel"]
-        feature = ch_row["rep_features_dynamic"]
+        feature = ch_row["dynamic_range_feature"]
         mask = scaling_index["channel"] == channel
 
         if pd.isna(feature):
@@ -180,7 +181,7 @@ def load_controls(path):
     return controls
 
 
-def _merge_controls(obs, controls, plate_col):
+def _merge_controls(obs, controls, plate_col, control_type=None):
     """Inner-merge controls onto obs via plate+well, returning only matching (control) rows.
 
     Preserves obs's original row index (merge() would otherwise reset it),
@@ -189,23 +190,63 @@ def _merge_controls(obs, controls, plate_col):
     obs is expected to already carry a "well" column (e.g. "A01") - measure_intensity's
     parquet output always includes one, so no row/col reconstruction is needed here.
 
-    control_population matching against control_type is intentionally not
-    implemented yet (see scaling_script.md) -- every row present in the
-    controls file counts as a control, regardless of its control_type value.
+    controls may be None (no --controls given at all) - returns an empty result,
+    same as a control_type that matches nothing.
+
+    control_type, when given, is a regex matched against controls' control_type
+    column with fullmatch (the whole value must match, not just a substring) -
+    this is how each channel's channel_map control_population selects its own
+    subset of control wells, and lets one channel reference multiple control
+    types via alternation (e.g. "pos_control|neg_control"). None means no
+    restriction (every row in `controls` counts) - used when a channel's
+    control_population is blank, so existing channel_maps that don't set it
+    keep today's behavior. A plain literal value (no regex metacharacters) is
+    just an exact match, same as before.
     """
+    if controls is None:
+        return pd.DataFrame(index=pd.Index([]))
+
     df = obs.copy()
     df["plate"] = df[plate_col].astype(str)
     df["_obs_index"] = df.index
 
-    merged = df.merge(controls, on=["plate", "well"], how="inner", suffixes=(None, "_control"))
+    if control_type is None:
+        cur_controls = controls
+    else:
+        try:
+            re.compile(control_type)
+        except re.error as exc:
+            raise ValueError(f"channel_map control_population '{control_type}' is not a valid regex: {exc}") from exc
+        cur_controls = controls[controls["control_type"].astype(str).str.fullmatch(control_type)]
+
+    merged = df.merge(cur_controls, on=["plate", "well"], how="inner", suffixes=(None, "_control"))
     merged = merged.set_index("_obs_index")
     return merged
+
+
+def _controls_by_population(obs, controls, plate_col):
+    """Return a memoized per-control_population _merge_controls lookup.
+
+    Each channel_map row's control_population selects its own subset of
+    control wells (NaN/blank means "every row in controls", matching
+    _merge_controls' control_type=None) - memoized since multiple channels
+    commonly share the same population.
+    """
+    cache = {}
+
+    def get(control_population):
+        key = None if pd.isna(control_population) else control_population
+        if key not in cache:
+            cache[key] = _merge_controls(obs, controls, plate_col, control_type=key)
+        return cache[key]
+
+    return get
 
 
 def apply_skip_plate_offsets(scaling_index, channel_map):
     """Force plate_offset=1 for channels flagged skip_plate_offsets=True.
 
-    The channel still gets scaled to its dynamic range (rep_features_dynamic),
+    The channel still gets scaled to its dynamic range (dynamic_range_feature),
     just without the cross-plate relative adjustment derived from control means.
     """
     if "skip_plate_offsets" not in channel_map.columns:
@@ -219,17 +260,30 @@ def apply_skip_plate_offsets(scaling_index, channel_map):
     return scaling_index
 
 
-def compute_plate_offsets(scaling_index, channel_map, cell_df, controls_merged, plate_col):
-    """Per channel: plate offsets from control-cell means (R lines 173-224)."""
+def compute_plate_offsets(scaling_index, channel_map, cell_df, controls, plate_col):
+    """Per channel: plate offsets from control-cell means (R lines 173-224).
+
+    controls is the raw <plate> <well> <control_type> dataframe (or None) -
+    each channel's control_population selects its own subset of control
+    wells to average, rather than every channel sharing one global set.
+    """
+    controls_for = _controls_by_population(cell_df, controls, plate_col)
+
     for _, ch_row in channel_map.iterrows():
         channel = ch_row["channel"]
-        feature = ch_row["rep_features_offset"]
+        feature = ch_row["plate_offset_feature"]
         mask = scaling_index["channel"] == channel
 
         if pd.isna(feature):
             scaling_index.loc[mask, "plate_feature_mean"] = np.nan
             scaling_index.loc[mask, "plate_offset"] = 1.0
             continue
+
+        control_population = ch_row.get("control_population")
+        controls_merged = controls_for(control_population)
+
+        if controls_merged.empty and controls is not None and not pd.isna(control_population):
+            log.warning(f"channel {channel}: no control wells match control_population pattern '{control_population}'")
 
         values = get_feature_series(cell_df, feature)
         cur_df = pd.DataFrame({
@@ -276,7 +330,7 @@ def compute_plate_offsets(scaling_index, channel_map, cell_df, controls_merged, 
 def apply_skip_scaling(scaling_index, channel_map):
     """Force scale_factor=1 (no scaling applied) for channels flagged skip_scaling=True.
 
-    Overrides whatever was computed from rep_features_dynamic/rep_features_offset,
+    Overrides whatever was computed from dynamic_range_feature/plate_offset_feature,
     for channels (e.g. brightfield) that get measured like any other channel but
     should not have a scale factor applied.
     """
@@ -291,18 +345,24 @@ def apply_skip_scaling(scaling_index, channel_map):
     return scaling_index
 
 
-def compute_sigmoid_params(scaling_index, channel_map, image_df, controls_merged, plate_col, sigmoid_tol, uint_max, skip_sigmoid=False):
+def compute_sigmoid_params(scaling_index, channel_map, image_df, controls, plate_col, sigmoid_tol, uint_max, skip_sigmoid=False):
     """Per channel: fit sigmoid bias/slope from control-image lower/upper quantiles (R lines 236-292).
 
+    controls is the raw <plate> <well> <control_type> dataframe (or None) -
+    each channel's control_population selects its own subset of control
+    wells, rather than every channel sharing one global set.
+
     skip_sigmoid (global, from --skip_sigmoid) forces every channel onto the
-    "always ~1" fallback regardless of rep_features_scale_lower/upper - the
+    "always ~1" fallback regardless of sigmoid_lower_feature/upper - the
     per-channel channel_map `skip_sigmoid` column still works independently
     of this for finer-grained control.
     """
+    controls_for = _controls_by_population(image_df, controls, plate_col)
+
     for _, ch_row in channel_map.iterrows():
         channel = ch_row["channel"]
-        lower_feature = ch_row["rep_features_scale_lower"]
-        upper_feature = ch_row["rep_features_scale_upper"]
+        lower_feature = ch_row["sigmoid_lower_feature"]
+        upper_feature = ch_row["sigmoid_upper_feature"]
         mask = scaling_index["channel"] == channel
 
         if skip_sigmoid or pd.isna(lower_feature) or _to_bool(ch_row.get("skip_sigmoid")):
@@ -315,6 +375,12 @@ def compute_sigmoid_params(scaling_index, channel_map, image_df, controls_merged
             scaling_index.loc[mask, "sigmoid_x1"] = -99
             scaling_index.loc[mask, "sigmoid_x2"] = 1
             continue
+
+        control_population = ch_row.get("control_population")
+        controls_merged = controls_for(control_population)
+
+        if controls_merged.empty and controls is not None and not pd.isna(control_population):
+            log.warning(f"channel {channel}: no control wells match control_population pattern '{control_population}'")
 
         lower_values = get_feature_series(image_df, lower_feature)
         upper_values = get_feature_series(image_df, upper_feature)
@@ -400,10 +466,10 @@ def main():
                     "from cell- and image-level intensity feature parquet files."
     )
     parser.add_argument("--input", required=True, help="Directory of per-plate subdirs, each holding that plate's object_features.parquet/image_features.parquet (as produced by measure_intensity + stage_as_plate)")
-    parser.add_argument("--channel_map", default=None, help="TSV describing the channel layout, extended with rep_features_*/control_population columns. If omitted, a dynamic-range-only channel_map is auto-built from --q1")
+    parser.add_argument("--channel_map", default=None, help="TSV describing the channel layout, extended with dynamic_range_feature/plate_offset_feature/sigmoid_lower_feature/sigmoid_upper_feature/control_population columns. If omitted, a dynamic-range-only channel_map is auto-built from --q1")
     parser.add_argument("--controls", default=None, help="TSV with <plate> <well> <control_type> columns. If omitted, plate-offset correction is skipped (plate_offset=1.0 for every channel/plate)")
     parser.add_argument("--output", required=True, help="Output directory")
-    parser.add_argument("--q1", default=None, help="Per-cell/image feature stat suffix (e.g. 'q99.9999') used to auto-build a channel_map's rep_features_dynamic when --channel_map is omitted")
+    parser.add_argument("--q1", default=None, help="Per-cell/image feature stat suffix (e.g. 'q99.9999') used to auto-build a channel_map's dynamic_range_feature when --channel_map is omitted")
     parser.add_argument("--q2", type=float, default=0.99, help="Quantile (0-1) used for dynamic range")
     parser.add_argument("--skip_sigmoid", action="store_true", help="Skip sigmoid fitting globally and apply the raw scale factor (dynamic range * plate offset) instead")
     parser.add_argument("--sigmoid_tol", type=float, default=1e-3, help="Sigmoid tolerance for scale_lower/upper fit")
@@ -425,18 +491,11 @@ def main():
             raise RuntimeError("--q1 is required when --channel_map is omitted (dynamic-range-only mode)")
         channel_map = build_dynamic_range_channel_map(cell_df, args.q1)
 
-    if args.controls is not None:
-        controls = load_controls(args.controls)
-        cell_controls = _merge_controls(cell_df, controls, args.plate_col)
-        image_controls = _merge_controls(image_df, controls, args.plate_col)
-    else:
-        # No controls: compute_plate_offsets/compute_sigmoid_params select
-        # `.loc[controls_merged.index]` - an empty index makes both fall back
-        # to plate_offset=1.0 / the sigmoid "always ~1" curve for every channel,
-        # even one with rep_features_offset/scale_lower set in an explicit
-        # channel_map passed without --controls.
-        cell_controls = pd.DataFrame(index=pd.Index([]))
-        image_controls = pd.DataFrame(index=pd.Index([]))
+    # controls stays None when --controls is omitted - compute_plate_offsets/
+    # compute_sigmoid_params (via _merge_controls) then fall back to
+    # plate_offset=1.0 / the sigmoid "always ~1" curve for every channel, even
+    # one with plate_offset_feature/scale_lower set in an explicit channel_map.
+    controls = load_controls(args.controls) if args.controls is not None else None
 
     plates = sorted(set(cell_df[args.plate_col].astype(str)) | set(image_df[args.plate_col].astype(str)))
     log.info(f"Found {len(plates)} plates: {plates}")
@@ -445,10 +504,12 @@ def main():
 
     scaling_index = compute_dynamic_range(scaling_index, channel_map, cell_df, args.plate_col, args.q2)
 
-    scaling_index = compute_plate_offsets(scaling_index, channel_map, cell_df, cell_controls, args.plate_col)
+    # Each channel's control_population picks its own subset of control wells
+    # from `controls` (blank population means every control well counts).
+    scaling_index = compute_plate_offsets(scaling_index, channel_map, cell_df, controls, args.plate_col)
     scaling_index = apply_skip_scaling(scaling_index, channel_map)
 
-    scaling_index = compute_sigmoid_params(scaling_index, channel_map, image_df, image_controls, args.plate_col, args.sigmoid_tol, args.uint_max, args.skip_sigmoid)
+    scaling_index = compute_sigmoid_params(scaling_index, channel_map, image_df, controls, args.plate_col, args.sigmoid_tol, args.uint_max, args.skip_sigmoid)
     scaling_index = fill_missing_sigmoid(scaling_index)
     scaling_index = compute_channel_medians(scaling_index)
 

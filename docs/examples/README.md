@@ -37,8 +37,10 @@ Merges `P2` onto `P1` as cycle 2, aligning on each plate's channel 1 (`DAPI`/`DA
 
 ## `channel_map.tsv`
 
-Drives both `calculate_scaling_factors` (rep_features_\*/control_population)
-and `measure_intensity`'s `--intensity-mask` (measure_in). `channel` is
+Drives both `calculate_scaling_factors` (`dynamic_range_feature`/
+`plate_offset_feature`/`sigmoid_lower_feature`/`sigmoid_upper_feature`/
+`control_population`) and `measure_intensity`'s `--intensity-mask`
+(`measure_in`). `channel` is
 expressed the same way the manifest does - plate + original channel number -
 not the final merged index; `update_channel_map` (see
 `gamma/processes/scaling.nf`) resolves that against `finalize`'s own
@@ -51,7 +53,7 @@ a row here - `GFP2`/`RFP2`/`RFP` are left out and simply default to
 Resolving this channel_map against the setup above produces:
 
 ```
-channel  name              rep_features_dynamic  ...  (was: plate  channel)
+channel  name              dynamic_range_feature  ...  (was: plate  channel)
 1        GFP               max                    (P1, channel 2)
 6        DAPI_nuclear       max                    (P1, channel 1:in)
 7        DAPI_cytoplasmic   max                    (P1, channel 1:ex)
@@ -68,6 +70,15 @@ resolved to their final indices).
 Wells used as `negctrl`/`posctrl` controls, referenced by `channel_map.tsv`'s
 `control_population` column - used to derive plate offsets and fit the
 sigmoid soft-threshold.
+
+`control_population` is a regex, fullmatched against `control_type` - a
+plain value like `negctrl` is just an exact match, but e.g. `negctrl|posctrl`
+would pool both control types into one channel's plate-offset/sigmoid
+calculation. When both `sc_channel_map` and `sc_control_list` are set, every
+non-blank `control_population` is checked at pipeline start against the
+control list's actual `control_type` values - a typo (or a pattern with
+zero matches) fails the run immediately, rather than silently falling back
+to `plate_offset=1.0` deep inside `calculate_scaling_factors`.
 
 ## Using these files
 
