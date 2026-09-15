@@ -28,15 +28,19 @@ column says which manifest plate each row's channel number belongs to. An
 optional `measure_in` column (`cell` or `nucleus`, default `cell`) drives
 --intensity-mask.
 
-Scope: only one reference plate + at most one merged query plate is
-supported (measure_intensity_features_with_debris.py's CLI only accepts a
-single --ref-nucl-channel/--qry-nucl-channel pair) - a registration manifest
-with more than one row, or a row with more than one query plate, is an error.
+Scope: at most one merged query plate PER reference-plate group is supported
+(measure_intensity_features_with_debris.py's CLI only accepts a single
+--ref-nucl-channel/--qry-nucl-channel pair, applied globally to every well
+regardless of group) - a registration manifest row with more than one query
+plate is an error. A run can still have multiple independent reference-plate
+groups (e.g. one per imaging batch) - --channel_indices accepts one
+channel_indices.tsv per group, and every group is required to resolve to the
+*same* (ref, qry) nucleus channel pair, since that pair is only ever passed
+to measure_intensity once for the whole run.
 
-All plates in a run are assumed to share the same channel/mask layout - the
-same assumption calculate_scaling_factors.py's channel_map already makes
-(one channel_map is broadcast across every plate). Only one representative
-channel_indices.tsv is resolved against.
+All reference-plate groups in a run are assumed to share the same channel/
+mask layout - the same assumption calculate_scaling_factors.py's channel_map
+already makes (one channel_map is broadcast across every plate).
 """
 
 import argparse
@@ -189,30 +193,26 @@ def build_intensity_mask(channel_indices, measure_in_by_channel):
 def resolve_nucl_channels(manifest_path, manifest_registration_path, base_lookup):
     """Resolve --ref-nucl-channel/--qry-nucl-channel final ids.
 
-    With a registration manifest: ref = reference_plate's cp_nucl_channel,
-    qry = the single query plate's cp_nucl_channel (2-cycle scope - errors if
-    more than one row or more than one query plate is configured). Without
-    one: both resolve from the single manifest plate's cp_nucl_channel (a
-    self-correlation, since there's no second cycle to register against),
-    erroring if the manifest has more than one plate.
+    With a registration manifest: resolves EVERY row (one per independent
+    reference-plate group) using that row's OWN reference_channel/
+    query_channels - the channel actually used to align the two cycles, and
+    the right proxy for whether registration held (measure_intensity's
+    corr_registration purpose). Deliberately not each plate's cp_nucl_channel -
+    a query plate's cp_nucl_channel is routinely "none" (segmentation only
+    runs on the reference plate when registration is used), so that would
+    fail on the normal case, not just an edge case. Every group must resolve
+    to the same (ref_final, qry_final) pair, since measure_intensity only
+    ever gets one global pair for the whole run - errors clearly, naming the
+    groups, if they disagree.
+
+    Without one: both resolve from the single manifest plate's
+    cp_nucl_channel (a self-correlation, since there's no second cycle to
+    register against, and no registration row to read a channel from) -
+    errors if the manifest has more than one plate, or that plate's
+    cp_nucl_channel is "none".
     """
-    manifest = pd.read_csv(manifest_path, sep="\t", dtype=str)
-
-    def cp_nucl_channel_for(plate):
-        rows = manifest.loc[manifest["plate"] == plate]
-        if rows.empty:
-            raise ValueError(f"Plate '{plate}' not found in manifest.")
-
-        value = rows.iloc[0]["cp_nucl_channel"]
-        if value is None or str(value).strip().lower() == "none":
-            raise ValueError(
-                f"Plate '{plate}' has cp_nucl_channel=none in the manifest - a nucleus "
-                f"channel is required to resolve --ref-nucl-channel/--qry-nucl-channel."
-            )
-
-        return int(value) - 1
-
     if manifest_registration_path is None:
+        manifest = pd.read_csv(manifest_path, sep="\t", dtype=str)
         plates = manifest["plate"].unique()
         if len(plates) != 1:
             raise ValueError(
@@ -223,37 +223,53 @@ def resolve_nucl_channels(manifest_path, manifest_registration_path, base_lookup
             )
 
         plate = plates[0]
-        orig_channel = cp_nucl_channel_for(plate)
-        final = resolve_final_channel(plate, orig_channel, None, base_lookup, {})
+        value = manifest.iloc[0]["cp_nucl_channel"]
+        if value is None or str(value).strip().lower() == "none":
+            raise ValueError(
+                f"Plate '{plate}' has cp_nucl_channel=none in the manifest - a nucleus channel is "
+                f"required to resolve --ref-nucl-channel/--qry-nucl-channel when there's no "
+                f"registration manifest to read a reference_channel from instead."
+            )
+
+        final = resolve_final_channel(plate, int(value) - 1, None, base_lookup, {})
         return final, final
 
     manifest_registration = pd.read_csv(manifest_registration_path, sep="\t", dtype=str)
 
-    if len(manifest_registration) != 1:
+    if manifest_registration.empty:
+        raise ValueError("Registration manifest is empty.")
+
+    resolved_by_ref_plate = {}
+    for _, row in manifest_registration.iterrows():
+        ref_plate = row["reference_plate"]
+        query_plates = [p.strip() for p in row["query_plates"].split(",")]
+        query_channels = [c.strip() for c in row["query_channels"].split(",")]
+
+        if len(query_plates) != 1:
+            raise ValueError(
+                f"Only a single merged query cycle is supported for measure_intensity, but the "
+                f"registration manifest's row for reference plate '{ref_plate}' lists "
+                f"{len(query_plates)} query plates: {query_plates}."
+            )
+
+        qry_plate = query_plates[0]
+        ref_channel = int(row["reference_channel"]) - 1
+        qry_channel = int(query_channels[0]) - 1
+
+        ref_final = resolve_final_channel(ref_plate, ref_channel, None, base_lookup, {})
+        qry_final = resolve_final_channel(qry_plate, qry_channel, None, base_lookup, {})
+        resolved_by_ref_plate[ref_plate] = (ref_final, qry_final)
+
+    distinct_pairs = set(resolved_by_ref_plate.values())
+    if len(distinct_pairs) > 1:
         raise ValueError(
-            f"Only a single reference/query plate pair is supported for measure_intensity "
-            f"(measure_intensity_features_with_debris.py only accepts one --ref-nucl-channel/"
-            f"--qry-nucl-channel pair), but the registration manifest has "
-            f"{len(manifest_registration)} rows."
+            f"Registration groups resolve to different (ref, qry) nucleus channel final indices: "
+            f"{resolved_by_ref_plate} - measure_intensity only supports one global "
+            f"--ref-nucl-channel/--qry-nucl-channel pair for the whole run, which requires every "
+            f"reference-plate group to share the same channel layout."
         )
 
-    row = manifest_registration.iloc[0]
-    query_plates = [p.strip() for p in row["query_plates"].split(",")]
-
-    if len(query_plates) != 1:
-        raise ValueError(
-            f"Only a single merged query cycle is supported for measure_intensity, but the "
-            f"registration manifest's row for reference plate '{row['reference_plate']}' lists "
-            f"{len(query_plates)} query plates: {query_plates}."
-        )
-
-    ref_plate = row["reference_plate"]
-    qry_plate = query_plates[0]
-
-    ref_final = resolve_final_channel(ref_plate, cp_nucl_channel_for(ref_plate), None, base_lookup, {})
-    qry_final = resolve_final_channel(qry_plate, cp_nucl_channel_for(qry_plate), None, base_lookup, {})
-
-    return ref_final, qry_final
+    return distinct_pairs.pop()
 
 
 def build_display_percentile(channel_indices, default_percentile=99.9):
@@ -264,7 +280,8 @@ def build_display_percentile(channel_indices, default_percentile=99.9):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--channel_map", required=True, help="User channel_map TSV (plate + original channel numbering).")
-    parser.add_argument("--channel_indices", required=True, help="A finalize channel_indices.tsv.")
+    parser.add_argument("--channel_indices", required=True, nargs="+",
+                         help="One or more finalize channel_indices.tsv files - one per independent reference-plate group.")
     parser.add_argument("--manifest", required=True, help="Raw rn_manifest TSV.")
     parser.add_argument("--manifest_registration", required=True,
                          help=f"Raw rn_manifest_registration TSV, or '{NO_REGISTRATION_MANIFEST}' if not used.")
@@ -273,7 +290,14 @@ def main():
     parser.add_argument("--output_extra_args", default="measure_intensity_extra_args.txt")
     args = parser.parse_args()
 
-    channel_indices = pd.read_csv(args.channel_indices, sep="\t", dtype={"plate": str, "ref_plate": str})
+    # One file per independent reference-plate group - concatenated rather than
+    # resolved against just one, since a channel_map row's plate can belong to
+    # any group, and plate names never collide across groups so this is a safe
+    # union (base_lookup/mask_lookup are keyed by plate, not just channel).
+    channel_indices = pd.concat(
+        [pd.read_csv(p, sep="\t", dtype={"plate": str, "ref_plate": str}) for p in args.channel_indices],
+        ignore_index=True,
+    )
     base_lookup, mask_lookup = build_channel_lookups(channel_indices)
 
     # measure_intensity always runs (even with no scaling/channel_map requested), so this

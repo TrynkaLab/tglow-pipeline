@@ -135,13 +135,31 @@ workflow finalize_images {
         // final indices before measuring - measure_intensity needs --intensity-mask/
         // --ref-nucl-channel/--qry-nucl-channel either way, so this runs unconditionally,
         // not just when sc_channel_map is actually set (update_channel_map.py defaults
-        // everything to "cell" when it isn't). finalize_out.channel_indices emits one
-        // (identical) file per well - .first() just needs one representative copy, same
-        // assumption calculate_scaling_factors already makes that channel_map is global
-        // across the whole run.
+        // everything to "cell" when it isn't).
+        //
+        // finalize_out.channel_indices emits one (identical, per-group) file per well -
+        // a run can have multiple independent reference-plate groups (e.g. one per
+        // imaging batch), each with its own distinct channel_indices.tsv, so collapsing
+        // to a single .first() would non-deterministically drop every group but
+        // whichever well happened to finish first. Dedup by each file's own ref_plate
+        // column instead, giving one representative file per group - .collect() waits
+        // for every well to finish (same one-time-global-config cost calculate_scaling_factors'
+        // own inputs already pay), but update_channel_map needs every group up front to
+        // validate they all resolve to the same --ref-nucl-channel/--qry-nucl-channel pair.
+        def seenRefPlates = [] as Set
+        channel_indices_files = finalize_out.channel_indices
+            .map { path -> tuple(file(path).readLines()[1].split('\t')[0], path) }
+            .filter { refPlate, path ->
+                if (seenRefPlates.contains(refPlate)) return false
+                seenRefPlates << refPlate
+                return true
+            }
+            .map { refPlate, path -> path }
+            .collect()
+
         update_channel_map(
             Channel.value(file(sc_channel_map ?: "NO_CHANNEL_MAP")),
-            finalize_out.channel_indices.first(),
+            channel_indices_files,
             Channel.value(file(params.rn_manifest)),
             Channel.value(file(params.rn_manifest_registration ?: "NO_REGISTRATION_MANIFEST"))
         )

@@ -11,7 +11,10 @@ process update_channel_map {
 
     input:
         path channel_map
-        path channel_indices
+        // One channel_indices.tsv per independent reference-plate group - all
+        // named "channel_indices.tsv" at their source, so stage each into its
+        // own numbered subdir to avoid a staging collision.
+        path channel_indices, stageAs: "channel_indices_input?/*"
         path manifest
         path manifest_registration
     output:
@@ -22,7 +25,7 @@ process update_channel_map {
         """
         update_channel_map.py \
         --channel_map $channel_map \
-        --channel_indices $channel_indices \
+        --channel_indices channel_indices_input*/* \
         --manifest $manifest \
         --manifest_registration $manifest_registration \
         --output_channel_map updated_channel_map.tsv \
