@@ -172,7 +172,8 @@ workflow finalize_images {
 
         // Always measure these images, even when no scaling is requested, to
         // support a future QC step
-        measure_intensity(finalize_out.processed_output, finalize_subdir,
+        measure_intensity(finalize_out.processed_output.join(finalize_out.mask_output, by: 0),
+                           finalize_subdir,
                            update_channel_map.out.intensity_mask,
                            update_channel_map.out.extra_args)
 

@@ -15,7 +15,7 @@ process measure_intensity {
     scratch params.rn_scratch
 
     input:
-        tuple val(well), path(images, stageAs: "input_images/*")
+        tuple val(well), path(images, stageAs: "input_images/*"), path(masks, stageAs: "input_masks/*")
         val outdir
         path intensity_mask
         path extra_args
@@ -25,9 +25,10 @@ process measure_intensity {
         """
         mkdir -p input/${well.relpath}
         ln -s \$(pwd)/input_images/* input/${well.relpath}/
+        ln -s \$(pwd)/input_masks/* input/${well.relpath}/
 
         measure_intensity_features_with_debris.py \
-        --path input/${well.relpath} \
+        --path input/ \
         --plate ${well.plate} \
         --well ${well.well} \
         --output-dir ./ \
