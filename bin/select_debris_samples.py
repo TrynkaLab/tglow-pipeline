@@ -8,6 +8,12 @@ channel with a ch<N>__debris_percentage column, writes the N rows with the highe
 debris_percentage to a TSV - plate/row/col/well/field identify the image,
 channel/debris_percentage say why it was picked.
 
+Only rows that actually count as "with debris" under the same pass criteria Tab 7's
+summary table uses (debris_percentage > debris_max_pct OR threshold_mean_ratio <
+debris_min_ratio) are eligible - an image that's within the configured thresholds
+isn't a debris example just because it's the least-clean of a clean batch, so a run
+with no images over threshold for a channel yields zero samples for it rather than N.
+
 Consumed by gamma/processes/qc.nf's qc_debris_samples, which re-renders each
 selected (plate, row, col, well, field, channel) as a debris-mask overlay PNG
 (see make_debris_overlay.py) for Tab 7's clickable example viewer.
@@ -30,8 +36,14 @@ CHANNEL_COLUMN_RE = re.compile(r"^ch(\d+)__debris_percentage$")
 OUTPUT_COLUMNS = ["channel", "plate", "row", "col", "well", "field", "debris_percentage"]
 
 
-def select_debris_samples(image_features, n):
-    """Top n rows by debris_percentage for each channel, concatenated into one long dataframe."""
+def select_debris_samples(image_features, n, debris_max_pct, debris_min_ratio):
+    """Top n "with debris" rows by debris_percentage for each channel, concatenated into one long dataframe.
+
+    "With debris" mirrors tab_debris.build_debris_summary_table's pass criteria,
+    inverted: debris_percentage > debris_max_pct OR threshold_mean_ratio <
+    debris_min_ratio. Rows missing threshold_mean_ratio (no ratio column for that
+    channel) are judged on debris_percentage alone.
+    """
     channels = sorted(
         int(m.group(1)) for col in image_features.columns for m in [CHANNEL_COLUMN_RE.match(col)] if m
     )
@@ -39,7 +51,18 @@ def select_debris_samples(image_features, n):
     rows = []
     for channel in channels:
         pct_col = f"ch{channel}__debris_percentage"
-        df = image_features[["plate", "row", "col", "well", "field", pct_col]].dropna(subset=[pct_col])
+        ratio_col = f"ch{channel}__threshold_mean_ratio"
+
+        cols = ["plate", "row", "col", "well", "field", pct_col]
+        if ratio_col in image_features.columns:
+            cols.append(ratio_col)
+        df = image_features[cols].dropna(subset=[pct_col])
+
+        with_debris = df[pct_col] > debris_max_pct
+        if ratio_col in df.columns:
+            with_debris |= df[ratio_col] < debris_min_ratio
+        df = df[with_debris]
+
         top = df.sort_values(pct_col, ascending=False).head(n)
 
         for _, row in top.iterrows():
@@ -60,6 +83,8 @@ def main():
     parser = argparse.ArgumentParser(description="Select the top-N highest-debris images per channel.")
     parser.add_argument("--input", required=True, help="Directory of per-plate subdirs holding image_features.parquet (as produced by measure_intensity + stage_as_plate)")
     parser.add_argument("--n", type=int, default=10, help="Number of highest-debris images to select per channel")
+    parser.add_argument("--debris_max_pct", type=float, default=10.0, help="Max ch<N>__debris_percentage for an image to count as passed - only images above this are eligible as debris examples")
+    parser.add_argument("--debris_min_ratio", type=float, default=2.0, help="Min ch<N>__threshold_mean_ratio for an image to count as passed - only images below this are eligible as debris examples")
     parser.add_argument("--output", required=True, help="Output TSV path")
     args = parser.parse_args()
 
@@ -69,7 +94,7 @@ def main():
         log.warning(f"{exc} - writing an empty debris sample list")
         image_features = pd.DataFrame(columns=["plate", "row", "col", "well", "field"])
 
-    samples = select_debris_samples(image_features, args.n)
+    samples = select_debris_samples(image_features, args.n, args.debris_max_pct, args.debris_min_ratio)
     samples.to_csv(args.output, sep="\t", index=False)
     log.info(f"Wrote {len(samples)} debris samples across {samples['channel'].nunique() if len(samples) else 0} channels to {args.output}")
 

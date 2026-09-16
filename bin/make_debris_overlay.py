@@ -6,9 +6,16 @@ rr__processed_images/{unscaled,scaled} output) with the recomputed debris mask
 outlined in red.
 
 Run once per sample selected by select_debris_samples.py, via the
-qc_debris_samples Nextflow process (see processes/qc.nf). Output filename
-(<plate>_<well>_<field>_ch<channel>_pct<debris_percentage>_debris.png) is the
-exact naming convention tglow.qc.tab_debris.sample_debris_images expects -
+qc_debris_samples Nextflow process (see processes/qc.nf), which first stages the
+field's image + cell mask together into <path>/<plate>/<row>/<col>/ - the same
+combined-directory layout processes/intensity.nf builds for measure_intensity
+(input/${well.relpath}/) - so this reads them with the exact same AICSImageReader/
+ImageQuery machinery measure_well itself uses (read_stack returns a proper CZYX
+array via OME-aware axis resolution), rather than a raw tifffile.imread that has
+no way to know which axis is actually the channel axis.
+
+Output filename (<plate>_<well>_<field>_ch<channel>_pct<debris_percentage>_debris.png)
+is the exact naming convention tglow.qc.tab_debris.sample_debris_images expects -
 same "encode identifying metadata in the filename" convention
 make_decon_before_after.py/tab_decon.BEFORE_AFTER_RE already use.
 
@@ -24,10 +31,12 @@ import logging
 import os
 
 import numpy as np
-import tifffile
 from matplotlib import pyplot as plt
 
-from measure_intensity_features_with_debris import calculate_debris_mask, prepare_image
+from tglow.io.image_query import ImageQuery
+from tglow.io.tglow_io import AICSImageReader
+
+from measure_intensity_features_with_debris import calculate_debris_mask
 
 logging.basicConfig(format='%(asctime)s %(message)s')
 log = logging.getLogger(__name__)
@@ -35,8 +44,14 @@ log.setLevel(logging.DEBUG)
 
 
 def main(args):
-    image = prepare_image(tifffile.imread(args.image))
-    cell_mask = tifffile.imread(args.mask)
+    image_reader = AICSImageReader(args.path, pattern="*.ome.tiff")
+    cell_reader = AICSImageReader(args.path, pattern="*cell_mask*.tiff")
+
+    image_query = ImageQuery.from_plate_well(args.plate, args.well)
+    image_query.field = str(args.field)
+
+    image = image_reader.read_stack(image_query)
+    cell_mask = cell_reader.read_stack(image_query)
 
     channel_0idx = args.channel - 1
     _, masks = calculate_debris_mask(
@@ -77,8 +92,7 @@ def main(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Render a debris-mask overlay PNG for one sampled image.")
-    parser.add_argument("--image", required=True, help="Path to the field's merged OME-TIFF (finalize's rr__processed_images output)")
-    parser.add_argument("--mask", required=True, help="Path to the matching cell mask TIFF")
+    parser.add_argument("--path", required=True, help="Directory staged as <plate>/<row>/<col>/ holding the field's merged OME-TIFF and matching cell mask TIFF (same layout measure_intensity's own --path expects)")
     parser.add_argument("--channel", type=int, required=True, help="1-indexed channel to evaluate (matches the ch<N>__ column convention)")
     parser.add_argument("--plate", required=True)
     parser.add_argument("--well", required=True)

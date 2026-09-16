@@ -17,3 +17,4 @@ scaling_script.r
 clean_nextflow.sh
 *.zip
 qc_report.md
+bin/__pycache__/**

@@ -63,8 +63,10 @@ process qc_decon_samples {
 
 
 // Picks the top qc_n_sample_debris highest-debris images per channel (by
-// ch<N>__debris_percentage) from image_features, for Tab 7's clickable example
-// viewer. See select_debris_samples.py.
+// ch<N>__debris_percentage, restricted to images that actually clear
+// sc_debris_max_pct/sc_debris_min_ratio - the same "with debris" criteria Tab 7's
+// summary table uses) from image_features, for Tab 7's clickable example viewer.
+// See select_debris_samples.py.
 process qc_select_debris_samples {
     label "tiny"
 
@@ -74,11 +76,15 @@ process qc_select_debris_samples {
     input:
         path plate_dirs, stageAs: "measurements/*"
         val n_samples
+        val debris_max_pct
+        val debris_min_ratio
     output:
         path "debris_samples.tsv", emit: samples
     script:
         """
-        select_debris_samples.py --input measurements --n ${n_samples} --output debris_samples.tsv
+        select_debris_samples.py --input measurements --n ${n_samples} \
+        --debris_max_pct ${debris_max_pct} --debris_min_ratio ${debris_min_ratio} \
+        --output debris_samples.tsv
         """
     stub:
         """
@@ -93,6 +99,11 @@ process qc_select_debris_samples {
 // itself reads - falling back to scaled for manual-scale-only runs where unscaled
 // was never published) rather than re-staging through stage_cellprofiler.py, since
 // only one version of the field is needed here (not a before/after pair like decon).
+// The image + its matching cell mask are symlinked into a combined input/<plate>/
+// <row>/<col>/ directory - the exact layout processes/intensity.nf's own
+// measure_intensity process stages into input/${well.relpath}/ - so
+// make_debris_overlay.py can read them with the same AICSImageReader/ImageQuery
+// path measure_well itself uses, instead of guessing at a raw TIFF's axis order.
 // No separate barrier value needed (unlike registration/decon, which read a bare
 // filesystem path with no channel dependency of their own): debris_sample_rows
 // already derives from qc_select_debris_samples, which itself consumed
@@ -125,9 +136,12 @@ process qc_debris_samples {
         if [ -z "\$image_path" ] || [ -z "\$mask_path" ]; then
             echo "No processed image/mask found for ${plate} ${well} field ${field} - skipping debris overlay" >&2
         else
+            mkdir -p input/${plate}/${row}/${col}
+            ln -s "\$image_path" input/${plate}/${row}/${col}/
+            ln -s "\$mask_path" input/${plate}/${row}/${col}/
+
             make_debris_overlay.py \
-            --image "\$image_path" \
-            --mask "\$mask_path" \
+            --path input/ \
             --channel ${channel} \
             --plate ${plate} \
             --well ${well} \

@@ -143,7 +143,12 @@ workflow qc_report {
         // Tab 5 already is, so this always attempts to run and degrades to "no
         // samples" on its own.
         //------------------------------------------------------------------------
-        debris_sample_rows = qc_select_debris_samples(measurements_dir, params.qc_n_sample_debris)
+        debris_sample_rows = qc_select_debris_samples(
+                measurements_dir,
+                params.qc_n_sample_debris,
+                params.sc_debris_max_pct,
+                params.sc_debris_min_ratio,
+            )
             .samples
             .splitCsv(header: true, sep: '\t')
             .map { row -> tuple(row.plate, row.row, row.col, row.well, row.field, row.channel, row.debris_percentage) }
