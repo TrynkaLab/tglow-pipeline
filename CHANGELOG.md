@@ -48,8 +48,9 @@ SCALING ONLY WORKS WITH 2 CYCLES ATM
 - By default, per well cellprofiler is not added to publishDir
 - Unscaled images can optionally be skipped in publishDir
 - Added creation of field matrix to stage workflow detailling how fields are organized spatially
-- Reworked the QC report's debris tab (Tab 7): per-plate/channel sortable summary table (images with/without debris, mean threshold, mean background), a parameter side table, and a clickable viewer for the highest-debris example images per channel
+- Reworked the QC report's debris tab (Tab 7): per-plate/channel sortable summary table classifying every image into "untrustworthy" (threshold too close to background to trust), "trustworthy" (reliable threshold, acceptable debris level), or "uncertain/high debris" (reliable threshold but unusually high debris fraction), plus mean threshold/background, a parameter side table, and a clickable viewer for the highest-debris "uncertain" example images per channel
 - `measure_intensity` now also computes `ch<N>__q25`/`ch<N>__q75` at the cell level (25th/75th percentile intensity); the QC report's intensity tab (Tab 5) gained q25/q75 as feature options and now defaults to median instead of min
+- Added a `manifest.version` to `nextflow.config` (currently `0.2.0`) - read at runtime via `workflow.manifest.version` and shown in the QC report footer. Bump this by hand on meaningful releases; there's no automated tagging yet
 
 ## Parameters:
 - Added `--workflow`

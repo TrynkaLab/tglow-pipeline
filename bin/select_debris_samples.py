@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 
-"""QC Tab 7 helper: pick the top-N highest-debris images per channel.
+"""QC Tab 7 helper: pick the top-N highest-debris "uncertain" images per channel.
 
 Reads image_features (same per-plate directory layout calculate_scaling_factors.py
 and the QC report already read, via tglow.qc.io.load_measurements) and, for every
@@ -8,14 +8,12 @@ channel with a ch<N>__debris_percentage column, writes the N rows with the highe
 debris_percentage to a TSV - plate/row/col/well/field identify the image,
 channel/debris_percentage say why it was picked.
 
-Only rows that actually count as "with debris" under the same criteria Tab 7's
-summary table uses (threshold_mean_ratio >= debris_min_ratio AND debris_percentage >
-debris_max_pct - a low ratio means the threshold is too close to the background mean
-to trust debris_percentage either way, so it can't count as "with debris" even if
-debris_percentage also happens to be high) are eligible - an image that's within the
-configured thresholds isn't a debris example just because it's the least-clean of a
-clean batch, so a run with no qualifying images for a channel yields zero samples for
-it rather than N.
+Only rows that fall into Tab 7's "uncertain" class (see tab_debris.py's module
+docstring) are eligible: threshold_mean_ratio >= debris_min_ratio (a trustworthy
+threshold) AND debris_percentage >= debris_max_pct (an unusually high debris
+fraction despite that). A low ratio makes the threshold itself untrustworthy, so
+those rows are excluded outright regardless of debris_percentage - and a run with
+no "uncertain" images for a channel yields zero samples for it rather than N.
 
 Consumed by gamma/processes/qc.nf's qc_debris_samples, which re-renders each
 selected (plate, row, col, well, field, channel) as a debris-mask overlay PNG
@@ -40,10 +38,10 @@ OUTPUT_COLUMNS = ["channel", "plate", "row", "col", "well", "field", "debris_per
 
 
 def select_debris_samples(image_features, n, debris_max_pct, debris_min_ratio):
-    """Top n "with debris" rows by debris_percentage for each channel, concatenated into one long dataframe.
+    """Top n "uncertain" rows by debris_percentage for each channel, concatenated into one long dataframe.
 
-    "With debris" mirrors tab_debris.build_debris_summary_table: threshold_mean_ratio
-    >= debris_min_ratio (the threshold is trustworthy) AND debris_percentage >
+    "Uncertain" mirrors tab_debris.build_debris_summary_table: threshold_mean_ratio
+    >= debris_min_ratio (the threshold is trustworthy) AND debris_percentage >=
     debris_max_pct. Channels with no threshold_mean_ratio column can't clear the
     trust check at all, so they never contribute any samples.
     """
@@ -60,7 +58,7 @@ def select_debris_samples(image_features, n, debris_max_pct, debris_min_ratio):
             continue
 
         df = image_features[["plate", "row", "col", "well", "field", pct_col, ratio_col]].dropna(subset=[pct_col, ratio_col])
-        df = df[(df[ratio_col] >= debris_min_ratio) & (df[pct_col] > debris_max_pct)]
+        df = df[(df[ratio_col] >= debris_min_ratio) & (df[pct_col] >= debris_max_pct)]
 
         top = df.sort_values(pct_col, ascending=False).head(n)
 

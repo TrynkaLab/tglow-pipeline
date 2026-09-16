@@ -164,10 +164,13 @@ process qc_render_report {
         val ff_global_flatfield
         val ff_params_json
         val show_decon
+        val dc_params_json
         path decon_pngs, stageAs: "decon_samples/*"
         val show_scaling
+        val sc_params_json
         path scaling_index
         path debris_pngs, stageAs: "debris_samples/*"
+        val pipeline_version
     output:
         path "qc_report.html"
     script:
@@ -178,6 +181,7 @@ process qc_render_report {
         --measurements_dir measurements \
         --manifest ${manifest_file} \
         --output qc_report.html \
+        --pipeline_version '${pipeline_version}' \
         --blacklist ${blacklist_file} \
         --registration_manifest ${registration_manifest_file} \
         --registration_images_dir ${registration_images_dir} \
@@ -193,8 +197,10 @@ process qc_render_report {
         --ff_params '${ff_params_json}' \
         ${decon_flag} \
         --decon_samples_dir decon_samples \
+        --dc_params '${dc_params_json}' \
         ${scaling_flag} \
         --scaling_index ${scaling_index} \
+        --sc_params '${sc_params_json}' \
         --debris_samples_dir debris_samples
         """
     stub:

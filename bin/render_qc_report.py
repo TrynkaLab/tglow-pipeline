@@ -31,6 +31,8 @@ def resolve_optional(path):
 
 def main(args):
     ff_params = json.loads(args.ff_params) if args.ff_params else {}
+    dc_params = json.loads(args.dc_params) if args.dc_params else {}
+    sc_params = json.loads(args.sc_params) if args.sc_params else {}
 
     build_report(
         output_path=args.output,
@@ -51,9 +53,12 @@ def main(args):
         ff_params=ff_params,
         show_decon=args.show_decon,
         decon_samples_dir=resolve_optional(args.decon_samples_dir),
+        dc_params=dc_params,
         show_scaling=args.show_scaling,
         scaling_index_path=resolve_optional(args.scaling_index),
+        sc_params=sc_params,
         debris_samples_dir=resolve_optional(args.debris_samples_dir),
+        pipeline_version=args.pipeline_version,
     )
 
 
@@ -62,6 +67,7 @@ if __name__ == "__main__":
 
     parser.add_argument("--measurements_dir", required=True, help="Per-plate dir of measure_intensity parquet output (as staged by stage_as_plate)")
     parser.add_argument("--manifest", required=True, help="rn_manifest.tsv path")
+    parser.add_argument("--pipeline_version", default="unknown", help="tglow-pipeline version (workflow.manifest.version), shown in the report footer")
     parser.add_argument("--output", required=True, help="Output HTML path")
 
     parser.add_argument("--blacklist", default=None, help="rn_blacklist.tsv path, or a NO_X placeholder if not set")
@@ -88,10 +94,12 @@ if __name__ == "__main__":
     # Tab 4: decon
     parser.add_argument("--show_decon", action="store_true", default=False)
     parser.add_argument("--decon_samples_dir", default=None, help="Output dir of the qc_decon_samples process (before/after PNGs)")
+    parser.add_argument("--dc_params", default=None, help="JSON dict of dc_* param values, for the Tab 4 settings sidebar")
 
     # Tab 6: scaling factors
     parser.add_argument("--show_scaling", action="store_true", default=False)
     parser.add_argument("--scaling_index", default=None, help="scaling_index.tsv path")
+    parser.add_argument("--sc_params", default=None, help="JSON dict of sc_* param values, for the Tab 6 settings sidebar")
 
     args = parser.parse_args()
     main(args)

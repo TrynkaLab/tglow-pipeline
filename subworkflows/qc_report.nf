@@ -90,6 +90,15 @@ workflow qc_report {
         // sample, not exhaustive coverage). Without registration, samples are drawn
         // across all plates.
         //------------------------------------------------------------------------
+        dc_params_json = groovy.json.JsonOutput.toJson([
+            dc_mode: params.dc_mode,
+            dc_niter: params.dc_niter,
+            dc_regularization: params.dc_regularization,
+            dc_clip_max: params.dc_clip_max,
+            dc_psf_crop_z: params.dc_psf_crop_z,
+            dc_psf_subsample_z: params.dc_psf_subsample_z,
+        ])
+
         show_decon = params.dc_run
         if (show_decon) {
             if (has_registration) {
@@ -136,6 +145,18 @@ workflow qc_report {
         // dependency (no barrier needed)
         //------------------------------------------------------------------------
         show_scaling = params.sc_autoscale
+
+        sc_params_json = groovy.json.JsonOutput.toJson([
+            sc_autoscale_q1: params.sc_autoscale_q1,
+            sc_autoscale_q2: params.sc_autoscale_q2,
+            sc_uint_max: params.sc_uint_max,
+            sc_registration_thresh: params.sc_registration_thresh,
+            sc_registration_pattern: params.sc_registration_pattern,
+            sc_skip_sigmoid: params.sc_skip_sigmoid,
+            sc_skip_debris_removal: params.sc_skip_debris_removal,
+            sc_debris_max_pct: params.sc_debris_max_pct,
+            sc_debris_min_ratio: params.sc_debris_min_ratio,
+        ])
 
         //------------------------------------------------------------------------
         // Tab 7: debris - top qc_n_sample_debris highest-debris images per channel,
@@ -193,10 +214,13 @@ workflow qc_report {
             params.ff_global_flatfield,
             ff_params_json,
             show_decon,
+            dc_params_json,
             decon_images,
             show_scaling,
+            sc_params_json,
             scaling_index_file,
             debris_images,
+            workflow.manifest.version ?: "unknown",
         )
 
     emit:
