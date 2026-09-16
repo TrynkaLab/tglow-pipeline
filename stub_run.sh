@@ -28,12 +28,12 @@ mkdir -p "$STUB_DIR/results/images" "$STUB_DIR/workdir"
 # so only the channel(s) actually being deconvolved need an entry).
 touch "$STUB_DIR/dummy_psf.tif"
 
-# Core manifest: one plate, nucleus=1 & cell=2 (so cellpose has something to
-# key off), everything else disabled ("none").
+# Core manifest: one plate, nucleus=0 & cell=1 (so cellpose has something to
+# key off), everything else disabled ("none"). Channels are 0-indexed.
 cat > "$STUB_DIR/manifest.tsv" <<EOF
 plate	index_xml	ff_channels	cp_nucl_channel	cp_cell_channel	dc_psfs	mask_channels
-PLATE1	dummy_index.xml	1	1	2	1=$STUB_DIR/dummy_psf.tif	none
-PLATE2	dummy_index.xml	1	1	2	1=$STUB_DIR/dummy_psf.tif	none
+PLATE1	dummy_index.xml	0	0	1	0=$STUB_DIR/dummy_psf.tif	none
+PLATE2	dummy_index.xml	0	0	1	0=$STUB_DIR/dummy_psf.tif	none
 EOF
 touch "$STUB_DIR/dummy_index.xml"
 
@@ -59,8 +59,8 @@ mkdir -p "$STUB_DIR/results/images/PLATE2/A/1"
 touch "$STUB_DIR/results/images/PLATE2/A/1/1.ome.tiff"
 printf 'A1\tA\t1\tPLATE2\tnone\n' > "$STUB_DIR/results/images/PLATE2/manifest.tsv"
 
-# Registration manifest: merge PLATE2 (query) onto PLATE1 (reference), both on channel 1.
-printf 'reference_plate\treference_channel\tquery_plates\tquery_channels\nPLATE1\t1\tPLATE2\t1\n' > "$STUB_DIR/dummy_registration_manifest.tsv"
+# Registration manifest: merge PLATE2 (query) onto PLATE1 (reference), both on channel 0.
+printf 'reference_plate\treference_channel\tquery_plates\tquery_channels\nPLATE1\t0\tPLATE2\t0\n' > "$STUB_DIR/dummy_registration_manifest.tsv"
 
 # CellProfiler pipeline: only needs to exist, cellprofiler runs its stub block.
 touch "$STUB_DIR/dummy.cppipe"

@@ -169,7 +169,13 @@ workflow qc_report {
                 tuple(well, field, channel_num, debris_percentage, images, masks)
             }
 
-        debris_images = qc_debris_samples(debris_with_images).images.collect()
+        // .ifEmpty([]) matters here, not just cosmetically: if debris_with_images
+        // is genuinely empty (e.g. zero images anywhere clear the "with debris"
+        // thresholds - a perfectly normal clean-dataset outcome), qc_debris_samples
+        // never gets invoked at all, and a bare .collect() on that process's output
+        // then never resolves - which silently stalls qc_render_report forever
+        // (nothing downstream of debris_images ever runs, no error is raised).
+        debris_images = qc_debris_samples(debris_with_images).images.collect().ifEmpty([])
 
         //------------------------------------------------------------------------
         // Render
