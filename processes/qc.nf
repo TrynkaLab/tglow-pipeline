@@ -116,7 +116,11 @@ process qc_debris_samples {
     container params.rn_container
 
     input:
-        tuple val(plate), val(row), val(col), val(well), val(field), val(channel), val(debris_percentage)
+        // channel_num, not "channel" - a val() input named "channel" is shadowed by
+        // Nextflow's own top-level `channel` binding (an alias for nextflow.Channel)
+        // inside script/stub string interpolation, so ${channel} silently resolves
+        // to "class nextflow.Channel" instead of the input value.
+        tuple val(plate), val(row), val(col), val(well), val(field), val(channel_num), val(debris_percentage)
         path processed_images_dir
     output:
         path "debris_samples/*.png", optional: true, emit: images
@@ -142,7 +146,7 @@ process qc_debris_samples {
 
             make_debris_overlay.py \
             --path input/ \
-            --channel ${channel} \
+            --channel ${channel_num} \
             --plate ${plate} \
             --well ${well} \
             --field ${field} \
@@ -153,7 +157,7 @@ process qc_debris_samples {
     stub:
         """
         mkdir -p debris_samples
-        touch debris_samples/${plate}_${well}_${field}_ch${channel}_pct0.0_debris.png
+        touch debris_samples/${plate}_${well}_${field}_ch${channel_num}_pct0.0_debris.png
         """
 }
 
