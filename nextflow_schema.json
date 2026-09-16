@@ -428,12 +428,12 @@
         "sc_debris_max_pct": {
           "type": "number",
           "default": 10.0,
-          "description": "Tab 7 (debris) pass criterion in the QC report: max ch<N>__debris_percentage for an image to count as passed for that channel. Also used by calculate_scaling_factors (sc_autoscale) to decide, per image, whether to use that image's debris-removed feature variant for sigmoid fitting - see sc_skip_debris_removal. Experiment-specific - tune per run."
+          "description": "Max ch<N>__debris_percentage for an image to count as clean. Used by Tab 7 (debris) in the QC report's \"with debris\"/\"without debris\" classification (with debris requires debris_percentage above this AND a trustworthy threshold - see sc_debris_min_ratio), and by calculate_scaling_factors (sc_autoscale) to decide, per image, whether to use that image's debris-removed feature variant for sigmoid fitting - see sc_skip_debris_removal. Experiment-specific - tune per run."
         },
         "sc_debris_min_ratio": {
           "type": "number",
           "default": 2,
-          "description": "Tab 7 (debris) pass criterion in the QC report: min ch<N>__threshold_mean_ratio for an image to count as passed for that channel. An image must clear both sc_debris_max_pct and sc_debris_min_ratio to pass. Also used by calculate_scaling_factors (sc_autoscale) - see sc_debris_max_pct. Experiment-specific - tune per run."
+          "description": "Min ch<N>__threshold_mean_ratio for the threshold to be trustworthy - below this, the threshold sits too close to the background mean to trust debris_percentage either way. Used by Tab 7 (debris) in the QC report's \"with debris\"/\"without debris\" classification (see sc_debris_max_pct) and by calculate_scaling_factors (sc_autoscale) - see sc_debris_max_pct. Experiment-specific - tune per run."
         },
         "sc_scale_in_finalize": {
           "type": "boolean",
@@ -520,6 +520,11 @@
           "default": false,
           "description": "Run the QC report subworkflow. Requires rn_cache_images=true, since it reads the measure_intensity parquet output produced inside finalize_images. Tab 1 (general QC) is always shown; tabs 2, 5, 7 (registration, intensities, debris) appear whenever their source columns are present in the measurements; tabs 3, 4, 6 (flatfield, decon, scaling) only appear if the corresponding optional pipeline stage actually ran."
         },
+        "qc_label": {
+          "type": "string",
+          "default": "normal",
+          "description": "Resource label for the QC report's own processes (selecting/rendering debris samples and building the final HTML) - these previously hardcoded the \"tiny\" label, which is undersized once real images/masks are actually being loaded."
+        },
         "qc_n_sample_registration": {
           "type": "integer",
           "default": 10,
@@ -529,6 +534,11 @@
           "type": "integer",
           "default": 10,
           "description": "Number of randomly sampled wells used to build the before/after decon comparison images in Tab 4"
+        },
+        "qc_decon_crop_pct": {
+          "type": "number",
+          "default": 25,
+          "description": "Center crop applied to each Tab 4 before/after decon image, as a % of the original width/height (100 = no crop). Decon's effect is often too subtle to see when the whole field is squeezed into a small QC thumbnail, so zooming into the middle of the field makes it easier to spot."
         },
         "qc_plate_format": {
           "type": "string",

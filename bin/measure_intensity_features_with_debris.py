@@ -10,7 +10,7 @@ channel_indices.tsv/build_object_features_wide et al. below)
 -------
 object_features
     Cell-level measurements, one row per cell. Per channel:
-    ch{N}__mean, ch{N}__median, ch{N}__min, ch{N}__max. Registration
+    ch{N}__mean, ch{N}__median, ch{N}__min, ch{N}__max, ch{N}__q25, ch{N}__q75. Registration
     correlation is reported once per cell (not per channel) as
     ch{ref}_ch{qry}__registration_corr, ref/qry being the 1-indexed
     --ref-nucl-channel/--qry-nucl-channel pair.
@@ -410,11 +410,15 @@ def measure_cell_features(
                 intensity_median = np.nan
                 intensity_min = np.nan
                 intensity_max = np.nan
+                intensity_q25 = np.nan
+                intensity_q75 = np.nan
             else:
                 intensity_mean = np.mean(values)
                 intensity_median = np.median(values)
                 intensity_min = np.min(values)
                 intensity_max = np.max(values)
+                intensity_q25 = np.percentile(values, 25)
+                intensity_q75 = np.percentile(values, 75)
 
             rows.append({
                 "cell_label": cell_label,
@@ -423,6 +427,8 @@ def measure_cell_features(
                 "intensity_median": intensity_median,
                 "intensity_min": intensity_min,
                 "intensity_max": intensity_max,
+                "intensity_q25": intensity_q25,
+                "intensity_q75": intensity_q75,
                 "corr_registration": corr_registration
             })
 
@@ -1102,11 +1108,11 @@ def _pivot_channel_stats(df, meta_cols, stat_cols):
 def build_object_features_wide(cell_measurement, ref_nucl_channel, qry_nucl_channel):
     """Pivot cell_measurement (one row per cell x channel) to one row per cell.
 
-    intensity_mean/median/min/max are renamed to bare mean/median/min/max so
-    they land on ch{N}__max etc - matching sc_autoscale_q1's default ("max")
-    and the same bare stat names image_features uses, rather than introducing
-    a distinct ch{N}__intensity_max form calculate_scaling_factors wouldn't
-    resolve out of the box.
+    intensity_mean/median/min/max/q25/q75 are renamed to bare mean/median/min/max/
+    q25/q75 so they land on ch{N}__max etc - matching sc_autoscale_q1's default
+    ("max") and the same bare stat names image_features uses, rather than
+    introducing a distinct ch{N}__intensity_max form calculate_scaling_factors
+    wouldn't resolve out of the box.
 
     corr_registration is measured once per cell (from ref_nucl_channel vs
     qry_nucl_channel - see measure_cell_features), but measure_cell_features
@@ -1124,13 +1130,15 @@ def build_object_features_wide(cell_measurement, ref_nucl_channel, qry_nucl_chan
     """
     meta_cols = ["plate", "row", "col", "well", "field", "plate_well_field",
                  "cell_label", "centroid_x", "centroid_y", "area", "n_nuclei"]
-    stat_cols = ["mean", "median", "min", "max"]
+    stat_cols = ["mean", "median", "min", "max", "q25", "q75"]
 
     df = cell_measurement.rename(columns={
         "intensity_mean": "mean",
         "intensity_median": "median",
         "intensity_min": "min",
         "intensity_max": "max",
+        "intensity_q25": "q25",
+        "intensity_q75": "q75",
     })
 
     wide = _pivot_channel_stats(df, meta_cols, stat_cols)

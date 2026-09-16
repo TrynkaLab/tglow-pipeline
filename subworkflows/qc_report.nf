@@ -27,6 +27,7 @@ workflow qc_report {
         decon_out                     // tuple(well, manifest, path) from deconvolute, or Channel.empty() if !dc_run
         registration_out              // tuple(well, RegistrationRecord, path) from register, or Channel.empty() if !has_registration
         scaling_index_file            // estimate_scaling_factors.out.scaling_index_file (real file, or NO_SCALING_INDEX)
+        finalize_images_and_masks      // tuple(well, images, masks) - finalize_images.out.finalize_images_and_masks
 
     main:
         //------------------------------------------------------------------------
@@ -142,7 +143,16 @@ workflow qc_report {
         // decon/flatfield/scaling) - Tab 7 is column-presence-gated the same way
         // Tab 5 already is, so this always attempts to run and degrades to "no
         // samples" on its own.
+        //
+        // Images/masks are fed from finalize_images_and_masks (a real per-well
+        // channel dependency, same shape measure_intensity itself consumes), keyed
+        // by well.key ("<plate>:<well>", see lib/Well.groovy) and fanned out against
+        // debris_sample_rows via combine(by: 0) - several debris samples can share
+        // the same well, so this is a many-to-one join, not a 1:1 pairing.
         //------------------------------------------------------------------------
+        images_masks_by_well = finalize_images_and_masks
+            .map { well, images, masks -> tuple(well.key, well, images, masks) }
+
         debris_sample_rows = qc_select_debris_samples(
                 measurements_dir,
                 params.qc_n_sample_debris,
@@ -151,12 +161,15 @@ workflow qc_report {
             )
             .samples
             .splitCsv(header: true, sep: '\t')
-            .map { row -> tuple(row.plate, row.row, row.col, row.well, row.field, row.channel, row.debris_percentage) }
+            .map { row -> tuple("${row.plate}:${row.well}".toString(), row.field, row.channel, row.debris_percentage) }
 
-        debris_images = qc_debris_samples(
-            debris_sample_rows,
-            file(params.rn_publish_dir + "/rr__processed_images"),
-        ).images.collect()
+        debris_with_images = debris_sample_rows
+            .combine(images_masks_by_well, by: 0)
+            .map { key, field, channel_num, debris_percentage, well, images, masks ->
+                tuple(well, field, channel_num, debris_percentage, images, masks)
+            }
+
+        debris_images = qc_debris_samples(debris_with_images).images.collect()
 
         //------------------------------------------------------------------------
         // Render

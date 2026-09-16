@@ -52,6 +52,7 @@ process qc_decon_samples {
         --after ./after \
         --plate ${ref_plate} \
         --well ${well_id} \
+        --crop_pct ${params.qc_decon_crop_pct} \
         --output ./before_after
         """
     stub:
@@ -68,7 +69,7 @@ process qc_decon_samples {
 // summary table uses) from image_features, for Tab 7's clickable example viewer.
 // See select_debris_samples.py.
 process qc_select_debris_samples {
-    label "tiny"
+    label params.qc_label
 
     conda params.rn_conda_env
     container params.rn_container
@@ -94,23 +95,15 @@ process qc_select_debris_samples {
 
 
 // Re-renders one debris-mask overlay PNG for a single (plate, well, field, channel)
-// picked by qc_select_debris_samples. Reads directly off finalize's already-published
-// rr__processed_images output (unscaled preferred - the version measure_intensity
-// itself reads - falling back to scaled for manual-scale-only runs where unscaled
-// was never published) rather than re-staging through stage_cellprofiler.py, since
-// only one version of the field is needed here (not a before/after pair like decon).
-// The image + its matching cell mask are symlinked into a combined input/<plate>/
-// <row>/<col>/ directory - the exact layout processes/intensity.nf's own
-// measure_intensity process stages into input/${well.relpath}/ - so
-// make_debris_overlay.py can read them with the same AICSImageReader/ImageQuery
-// path measure_well itself uses, instead of guessing at a raw TIFF's axis order.
-// No separate barrier value needed (unlike registration/decon, which read a bare
-// filesystem path with no channel dependency of their own): debris_sample_rows
-// already derives from qc_select_debris_samples, which itself consumed
-// measurements_dir - by the time that resolves, every well's finalize output
-// (which measure_intensity depends on) has already been written.
+// picked by qc_select_debris_samples. Images/masks are fed from
+// finalize_images_and_masks (see qc_report.nf) - a real per-well channel
+// dependency, the same shape measure_intensity itself consumes - and staged the
+// same way processes/intensity.nf's own measure_intensity process does
+// (path(..., stageAs: "input_images/*")), so make_debris_overlay.py can read them
+// with the same AICSImageReader/ImageQuery path measure_well itself uses, instead
+// of guessing at a raw TIFF's axis order.
 process qc_debris_samples {
-    label "tiny"
+    label params.qc_label
 
     conda params.rn_conda_env
     container params.rn_container
@@ -120,44 +113,28 @@ process qc_debris_samples {
         // Nextflow's own top-level `channel` binding (an alias for nextflow.Channel)
         // inside script/stub string interpolation, so ${channel} silently resolves
         // to "class nextflow.Channel" instead of the input value.
-        tuple val(plate), val(row), val(col), val(well), val(field), val(channel_num), val(debris_percentage)
-        path processed_images_dir
+        tuple val(well), val(field), val(channel_num), val(debris_percentage), path(images, stageAs: "input_images/*"), path(masks, stageAs: "input_masks/*")
     output:
         path "debris_samples/*.png", optional: true, emit: images
     script:
         """
-        mkdir -p debris_samples
+        mkdir -p input/${well.relpath} debris_samples
+        ln -s \$(pwd)/input_images/* input/${well.relpath}/
+        ln -s \$(pwd)/input_masks/* input/${well.relpath}/
 
-        # field-number-then-literal-separator globs (not a bare "${field}*") so field 1
-        # doesn't also pick up field 10/11/...'s files.
-        image_path=\$(ls ${processed_images_dir}/unscaled/${plate}/${row}/${col}/${field}.*.tiff 2>/dev/null | head -n1)
-        if [ -z "\$image_path" ]; then
-            image_path=\$(ls ${processed_images_dir}/scaled/${plate}/${row}/${col}/${field}.*.tiff 2>/dev/null | head -n1)
-        fi
-
-        mask_path=\$(ls ${processed_images_dir}/masks/${plate}/${row}/${col}/${field}_cell_mask_*.tiff 2>/dev/null | head -n1)
-
-        if [ -z "\$image_path" ] || [ -z "\$mask_path" ]; then
-            echo "No processed image/mask found for ${plate} ${well} field ${field} - skipping debris overlay" >&2
-        else
-            mkdir -p input/${plate}/${row}/${col}
-            ln -s "\$(pwd)/\$image_path" input/${plate}/${row}/${col}/
-            ln -s "\$(pwd)/\$mask_path" input/${plate}/${row}/${col}/
-
-            make_debris_overlay.py \
-            --path input/ \
-            --channel ${channel_num} \
-            --plate ${plate} \
-            --well ${well} \
-            --field ${field} \
-            --debris_percentage ${debris_percentage} \
-            --output ./debris_samples
-        fi
+        make_debris_overlay.py \
+        --path input/ \
+        --channel ${channel_num} \
+        --plate ${well.plate} \
+        --well ${well.well} \
+        --field ${field} \
+        --debris_percentage ${debris_percentage} \
+        --output ./debris_samples
         """
     stub:
         """
         mkdir -p debris_samples
-        touch debris_samples/${plate}_${well}_${field}_ch${channel_num}_pct0.0_debris.png
+        touch debris_samples/${well.plate}_${well.well}_${field}_ch${channel_num}_pct0.0_debris.png
         """
 }
 
@@ -167,7 +144,7 @@ process qc_debris_samples {
 // elsewhere in the pipeline) - render_qc_report.py treats a nonexistent path as "tab
 // not available" rather than erroring.
 process qc_render_report {
-    label "tiny"
+    label params.qc_label
 
     conda params.rn_conda_env
     container params.rn_container

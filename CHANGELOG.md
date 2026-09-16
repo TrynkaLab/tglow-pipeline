@@ -46,6 +46,7 @@ SCALING ONLY WORKS WITH 2 CYCLES ATM
 - Unscaled images can optionally be skipped in publishDir
 - Added creation of field matrix to stage workflow detailling how fields are organized spatially
 - Reworked the QC report's debris tab (Tab 7): per-plate/channel sortable summary table (images with/without debris, mean threshold, mean background), a parameter side table, and a clickable viewer for the highest-debris example images per channel
+- `measure_intensity` now also computes `ch<N>__q25`/`ch<N>__q75` at the cell level (25th/75th percentile intensity); the QC report's intensity tab (Tab 5) gained q25/q75 as feature options and now defaults to median instead of min
 
 ## Parameters:
 - Added `--workflow`
@@ -55,6 +56,8 @@ SCALING ONLY WORKS WITH 2 CYCLES ATM
 - Added `--sc_skip_debris_removal` (default `false`) to force sigmoid fitting to always use the bare (non-debris-removed) image feature; `calculate_scaling_factors` now automatically prefers an image's debris-removed (`_dbrm`) feature variant for sigmoid fitting whenever that image's own debris QC passes `sc_debris_min_ratio`/`sc_debris_max_pct`
 - Added  `sc_debris_max_pct`/`sc_debris_min_ratio` (Scaling section)
 - Added `--qc_n_sample_debris` (default `10`) - number of highest-debris example images shown per channel in Tab 7
+- Added `--qc_label` (default `normal`) - resource label for the QC report's own processes, replacing a hardcoded `tiny` label that was undersized once real images/masks are loaded (debris sample selection/rendering, report assembly)
+- Added `--qc_decon_crop_pct` (default `25`) - center-crops Tab 4's before/after decon images to this % of the original width/height, since decon's effect is often too subtle to see in a full, shrunk-to-thumbnail field
 
 - Removed subcell parameters
 - `sc_` prefix now used for scaling parameters

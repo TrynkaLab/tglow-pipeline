@@ -3,7 +3,8 @@
 """QC Tab 4 helper: pair up a "before decon" and "after decon" registration-merged
 OME-TIFF (both written by stage_cellprofiler.py, once against the raw image dir and
 once against the decon dir - see processes/qc.nf: qc_decon_samples) into one
-side-by-side max-projected PNG per channel.
+side-by-side max-projected PNG per channel, center-cropped to --crop_pct of the
+original size so decon's effect is actually visible at QC-thumbnail scale.
 
 Run once per sampled well by qc_decon_samples. Output filenames
 (<plate>_<well>_ch<channel>_before_after.png) are the exact naming convention
@@ -45,12 +46,28 @@ def max_project_channels(stack):
     raise RuntimeError(f"Unexpected stack shape {stack.shape}, expected (C,Z,Y,X) or (C,Y,X)")
 
 
+def center_crop(img, pct):
+    """Crop the centered pct% of img along each of Y/X - decon effects are often too
+    subtle to see when the whole field is squeezed into a small QC thumbnail, so
+    zooming into the middle of the field (default 25%, i.e. 1/16th of the area)
+    makes them easier to spot."""
+    if pct >= 100:
+        return img
+
+    h, w = img.shape
+    crop_h = max(1, round(h * pct / 100))
+    crop_w = max(1, round(w * pct / 100))
+    y0 = (h - crop_h) // 2
+    x0 = (w - crop_w) // 2
+    return img[y0:y0 + crop_h, x0:x0 + crop_w]
+
+
 def main(args):
     before_stack = load_merged_stack(args.before)
     after_stack = load_merged_stack(args.after)
 
-    before_channels = max_project_channels(before_stack)
-    after_channels = max_project_channels(after_stack)
+    before_channels = [center_crop(img, args.crop_pct) for img in max_project_channels(before_stack)]
+    after_channels = [center_crop(img, args.crop_pct) for img in max_project_channels(after_stack)]
 
     n_channels = min(len(before_channels), len(after_channels))
     if len(before_channels) != len(after_channels):
@@ -80,5 +97,6 @@ if __name__ == "__main__":
     parser.add_argument("--plate", required=True, help="Reference plate name (used in output filenames)")
     parser.add_argument("--well", required=True, help="Well ID, e.g. A01 (used in output filenames)")
     parser.add_argument("--output", required=True, help="Output directory for the before/after PNGs")
+    parser.add_argument("--crop_pct", type=float, default=25.0, help="Center crop applied to each channel before plotting, as a %% of the original width/height (100 = no crop). Default: 25.")
     args = parser.parse_args()
     main(args)
