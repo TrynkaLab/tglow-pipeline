@@ -1120,8 +1120,7 @@ def build_object_features_wide(cell_measurement, ref_nucl_channel, qry_nucl_chan
     measure_intensity_features_dummy.py's ch1_ch2__registration_corr
     convention). "registration_corr" (not "corr_registration") keeps the
     substring calculate_scaling_factors.py's filter_registration_correlation/
-    sc_registration_pattern (and the QC report's qc_registration_pattern)
-    match by default.
+    sc_registration_pattern (shared with the QC report) match by default.
     """
     meta_cols = ["plate", "row", "col", "well", "field", "plate_well_field",
                  "cell_label", "centroid_x", "centroid_y", "area", "n_nuclei"]

@@ -103,12 +103,12 @@ process qc_render_report {
         --blacklist ${blacklist_file} \
         --registration_manifest ${registration_manifest_file} \
         --registration_images_dir ${registration_images_dir} \
-        --qc_regcor ${params.qc_regcor} \
-        --qc_registration_pattern ${params.qc_registration_pattern} \
+        --qc_regcor ${params.sc_registration_thresh} \
+        --qc_registration_pattern ${params.sc_registration_pattern} \
         --qc_plate_format ${params.qc_plate_format} \
         --qc_n_sample_registration ${params.qc_n_sample_registration} \
-        --qc_debris_max_pct ${params.qc_debris_max_pct} \
-        --qc_debris_min_ratio ${params.qc_debris_min_ratio} \
+        --qc_debris_max_pct ${params.sc_debris_max_pct} \
+        --qc_debris_min_ratio ${params.sc_debris_min_ratio} \
         ${show_flatfield ? "--show_flatfield" : ""} \
         --flatfields_dir ${flatfields_dir} \
         ${ff_global_flatfield ? "--ff_global_flatfield" : ""} \

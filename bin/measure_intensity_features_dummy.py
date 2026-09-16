@@ -27,7 +27,7 @@ DUMMY_VALUE = 1.0
 # value as an automatic fail, silently wiping that plate's cells out of every
 # downstream qc'ed-cell computation. Emitting the same column unconditionally
 # avoids that failure mode entirely. Values are spread either side of the QC
-# report's default qc_regcor=0.6, so the registration QC tab has something
+# report's default sc_registration_thresh=0.6, so the registration QC tab has something
 # meaningful to filter/plot pending the real thing.
 DUMMY_REGISTRATION_CORR_RANGE = (0.3, 1.0)
 

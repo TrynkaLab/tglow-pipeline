@@ -135,6 +135,44 @@ def get_feature_series(df, feature):
     return df[feature].to_numpy()
 
 
+def resolve_image_feature(image_df, feature, debris_min_ratio, debris_max_pct, skip_debris_removal):
+    """Per-row select `feature` or its '_dbrm' (debris-removed) variant, based on that row's own debris QC.
+
+    Debris-removed variants only exist on image_df (see
+    measure_intensity_features_with_debris.build_image_features_wide) - cell-level
+    features have no such variant, so this is only used for sigmoid_lower_feature/
+    sigmoid_upper_feature, never dynamic_range_feature/plate_offset_feature.
+
+    The channel checked is the one embedded in `feature`'s own column name (e.g.
+    "ch2__background_mean" checks ch2__threshold_mean_ratio/debris_percentage),
+    not necessarily the channel_map row's `channel` - so a channel that
+    cross-references another channel's background is evaluated against that
+    referenced channel's own debris metrics.
+
+    Falls back to the bare feature (matching the pre-existing behavior) when
+    skip_debris_removal is set, when no _dbrm variant exists for this feature,
+    when the referenced channel's QC columns are missing, or on a per-row basis
+    when that row's QC values are NaN.
+    """
+    bare = get_feature_series(image_df, feature)
+
+    if skip_debris_removal:
+        return bare
+
+    dbrm_feature = f"{feature}_dbrm"
+    m = CHANNEL_COLUMN_RE.match(feature)
+    if dbrm_feature not in image_df.columns or m is None:
+        return bare
+
+    ratio_col = f"ch{m.group(1)}__threshold_mean_ratio"
+    pct_col = f"ch{m.group(1)}__debris_percentage"
+    if ratio_col not in image_df.columns or pct_col not in image_df.columns:
+        return bare
+
+    passes = (image_df[ratio_col] >= debris_min_ratio) & (image_df[pct_col] <= debris_max_pct)
+    return np.where(passes.fillna(False).to_numpy(), image_df[dbrm_feature].to_numpy(), bare)
+
+
 def build_scaling_index(channel_map, plates):
     """Cross join channel_map x plates, indexed by '<plate>-<channel>'."""
     scaling_index = pd.concat(
@@ -354,7 +392,8 @@ def apply_skip_scaling(scaling_index, channel_map):
     return scaling_index
 
 
-def compute_sigmoid_params(scaling_index, channel_map, image_df, controls, plate_col, sigmoid_tol, uint_max, skip_sigmoid=False):
+def compute_sigmoid_params(scaling_index, channel_map, image_df, controls, plate_col, sigmoid_tol, uint_max,
+                            skip_sigmoid=False, debris_min_ratio=2.0, debris_max_pct=10.0, skip_debris_removal=False):
     """Per channel: fit sigmoid bias/slope from control-image lower/upper quantiles (R lines 236-292).
 
     controls is the raw <plate> <well> <control_type> dataframe (or None) -
@@ -372,6 +411,13 @@ def compute_sigmoid_params(scaling_index, channel_map, image_df, controls, plate
     treats a channel missing from those files as plain unweighted scaling, so
     the net effect is identical without writing numbers that look like a real
     fit.
+
+    sigmoid_lower_feature/upper_feature are resolved per-row through
+    resolve_image_feature: an image's debris-removed ("_dbrm") variant is used
+    whenever that image's own debris_min_ratio/debris_max_pct QC passes for the
+    referenced channel, falling back to the bare feature otherwise -
+    skip_debris_removal forces the bare feature unconditionally (see
+    resolve_image_feature's docstring).
     """
     # Ensure the columns exist even if every channel below is omitted (e.g. no
     # channel_map given at all), so downstream .isna()/_write_channel_value_file
@@ -398,8 +444,8 @@ def compute_sigmoid_params(scaling_index, channel_map, image_df, controls, plate
         if controls_merged.empty and controls is not None and not pd.isna(control_population):
             log.warning(f"channel {channel}: no control wells match control_population pattern '{control_population}'")
 
-        lower_values = get_feature_series(image_df, lower_feature)
-        upper_values = get_feature_series(image_df, upper_feature)
+        lower_values = resolve_image_feature(image_df, lower_feature, debris_min_ratio, debris_max_pct, skip_debris_removal)
+        upper_values = resolve_image_feature(image_df, upper_feature, debris_min_ratio, debris_max_pct, skip_debris_removal)
 
         cur_df = pd.DataFrame({
             "plate": image_df[plate_col].astype(str).values,
@@ -497,6 +543,9 @@ def main():
     parser.add_argument("--q2", type=float, default=0.99, help="Quantile (0-1) used for dynamic range")
     parser.add_argument("--skip_sigmoid", action="store_true", help="Skip sigmoid fitting globally and apply the raw scale factor (dynamic range * plate offset) instead")
     parser.add_argument("--sigmoid_tol", type=float, default=1e-3, help="Sigmoid tolerance for scale_lower/upper fit")
+    parser.add_argument("--skip_debris_removal", action="store_true", help="Always use the bare (non-debris-removed) image feature for sigmoid fitting, ignoring debris_min_ratio/debris_max_pct")
+    parser.add_argument("--debris_min_ratio", type=float, default=2.0, help="Minimum ch<N>__threshold_mean_ratio for an image to use that channel's _dbrm feature variant in sigmoid fitting")
+    parser.add_argument("--debris_max_pct", type=float, default=10.0, help="Maximum ch<N>__debris_percentage for an image to use that channel's _dbrm feature variant in sigmoid fitting")
     parser.add_argument("--uint_max", type=int, default=65535, help="Max value of the raw intensity range")
     parser.add_argument("--plate_col", default="plate")
     parser.add_argument("--registration_threshold", type=float, default=0.6, help="Minimum registration correlation an object's matching columns must all meet to be kept")
@@ -535,7 +584,8 @@ def main():
     scaling_index = compute_plate_offsets(scaling_index, channel_map, cell_df, controls, args.plate_col)
     scaling_index = apply_skip_scaling(scaling_index, channel_map)
 
-    scaling_index = compute_sigmoid_params(scaling_index, channel_map, image_df, controls, args.plate_col, args.sigmoid_tol, args.uint_max, args.skip_sigmoid)
+    scaling_index = compute_sigmoid_params(scaling_index, channel_map, image_df, controls, args.plate_col, args.sigmoid_tol, args.uint_max,
+                                            args.skip_sigmoid, args.debris_min_ratio, args.debris_max_pct, args.skip_debris_removal)
     scaling_index = fill_missing_sigmoid(scaling_index)
     scaling_index = compute_channel_medians(scaling_index)
 

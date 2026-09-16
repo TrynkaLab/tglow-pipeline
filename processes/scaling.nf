@@ -71,6 +71,8 @@ process calculate_scaling_factors {
         --registration_threshold $params.sc_registration_thresh \
         --registration_feature_pattern $params.sc_registration_pattern \
         --uint_max $params.sc_uint_max \
+        --debris_min_ratio $params.sc_debris_min_ratio \
+        --debris_max_pct $params.sc_debris_max_pct \
         """
 
         if (channel_map.name != "NO_CHANNEL_MAP") {
@@ -83,6 +85,10 @@ process calculate_scaling_factors {
 
         if (params.sc_skip_sigmoid) {
             cmd += " --skip_sigmoid"
+        }
+
+        if (params.sc_skip_debris_removal) {
+            cmd += " --skip_debris_removal"
         }
 
         cmd

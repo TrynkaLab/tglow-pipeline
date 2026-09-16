@@ -408,17 +408,32 @@
         "sc_registration_thresh": {
           "type": "number",
           "default": 0.6,
-          "description": "Minimum registration correlation an object's matching columns (see sc_registration_pattern) must all meet to be kept; objects below threshold on any matching column (or missing/NaN) are removed before scaling factors are computed."
+          "description": "Minimum registration correlation an object's matching columns (see sc_registration_pattern) must all meet to be kept; objects below threshold on any matching column (or missing/NaN) are removed before scaling factors are computed. Also used by the QC report (Tab 2 qc'ed cell count/density plot, Tab 5 intensity stats) - shared rather than duplicated since both are the same registration-QC concept."
         },
         "sc_registration_pattern": {
           "type": "string",
           "default": "registration_corr",
-          "description": "Substring used to find per-channel-pair registration correlation columns in object_features for sc_registration_thresh filtering."
+          "description": "Substring used to find per-channel-pair registration correlation columns in object_features for sc_registration_thresh filtering. Also used by the QC report, same reasoning as sc_registration_thresh."
         },
         "sc_skip_sigmoid": {
           "type": "boolean",
           "default": false,
           "description": "Skip sigmoid fitting globally and apply the raw scale factor (dynamic range * plate offset) instead - same effect as setting every row's skip_sigmoid=true in sc_channel_map, without needing to edit the file. Has no effect in dynamic-range-only mode (sigmoid fitting is already skipped there, since it needs control images to fit against)."
+        },
+        "sc_skip_debris_removal": {
+          "type": "boolean",
+          "default": false,
+          "description": "Overrides the debris-removal feature selection (see sc_debris_max_pct/sc_debris_min_ratio): always use the bare (non-debris-removed) image feature for sigmoid fitting, even on images whose debris QC passes."
+        },
+        "sc_debris_max_pct": {
+          "type": "number",
+          "default": 10.0,
+          "description": "Tab 7 (debris) pass criterion in the QC report: max ch<N>__debris_percentage for an image to count as passed for that channel. Also used by calculate_scaling_factors (sc_autoscale) to decide, per image, whether to use that image's debris-removed feature variant for sigmoid fitting - see sc_skip_debris_removal. Experiment-specific - tune per run."
+        },
+        "sc_debris_min_ratio": {
+          "type": "number",
+          "default": 2,
+          "description": "Tab 7 (debris) pass criterion in the QC report: min ch<N>__threshold_mean_ratio for an image to count as passed for that channel. An image must clear both sc_debris_max_pct and sc_debris_min_ratio to pass. Also used by calculate_scaling_factors (sc_autoscale) - see sc_debris_max_pct. Experiment-specific - tune per run."
         },
         "sc_scale_in_finalize": {
           "type": "boolean",
@@ -505,16 +520,6 @@
           "default": false,
           "description": "Run the QC report subworkflow. Requires rn_cache_images=true, since it reads the measure_intensity parquet output produced inside finalize_images. Tab 1 (general QC) is always shown; tabs 2, 5, 7 (registration, intensities, debris) appear whenever their source columns are present in the measurements; tabs 3, 4, 6 (flatfield, decon, scaling) only appear if the corresponding optional pipeline stage actually ran."
         },
-        "qc_regcor": {
-          "type": "number",
-          "default": 0.6,
-          "description": "Minimum per-cell registration correlation for a cell to count as 'qc'ed' in the report (Tab 2 qc'ed cell count/density plot, Tab 5 intensity stats). Same semantics as sc_registration_thresh, but kept independent since the QC report and scaling-factor estimation are conceptually separate consumers of the same column."
-        },
-        "qc_registration_pattern": {
-          "type": "string",
-          "default": "registration_corr",
-          "description": "Substring used to find per-channel-pair registration correlation columns in object_features for qc_regcor filtering. Same convention as sc_registration_pattern."
-        },
         "qc_n_sample_registration": {
           "type": "integer",
           "default": 10,
@@ -530,16 +535,6 @@
           "default": "auto",
           "enum": ["auto", "24", "96", "384", "1536"],
           "description": "Plate format used to lay out the Tab 1/5 per-plate heatmaps. 'auto' infers the format from the max row/col seen in the data; set explicitly to override."
-        },
-        "qc_debris_max_pct": {
-          "type": "number",
-          "default": 10.0,
-          "description": "Tab 7 (debris) pass criterion: max ch<N>__debris_percentage for an image to count as passed for that channel. Experiment-specific - tune per run."
-        },
-        "qc_debris_min_ratio": {
-          "type": "number",
-          "default": 2,
-          "description": "Tab 7 (debris) pass criterion: min ch<N>__threshold_mean_ratio for an image to count as passed for that channel. An image must clear both qc_debris_max_pct and qc_debris_min_ratio to pass. Experiment-specific - tune per run."
         }
       }
     }
