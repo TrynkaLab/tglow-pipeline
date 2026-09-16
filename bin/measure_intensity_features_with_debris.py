@@ -5,14 +5,14 @@ TGlow image and cell measurement pipeline.
 
 Outputs (written as object_features/image_features parquet/csv files, one
 row per object/image with per-channel stats as ch{N}__{stat} columns, N
-1-indexed over the final, cycle-merged channel count - see
+0-indexed over the final, cycle-merged channel count - see
 channel_indices.tsv/build_object_features_wide et al. below)
 -------
 object_features
     Cell-level measurements, one row per cell. Per channel:
     ch{N}__mean, ch{N}__median, ch{N}__min, ch{N}__max, ch{N}__q25, ch{N}__q75. Registration
     correlation is reported once per cell (not per channel) as
-    ch{ref}_ch{qry}__registration_corr, ref/qry being the 1-indexed
+    ch{ref}_ch{qry}__registration_corr, ref/qry being the 0-indexed
     --ref-nucl-channel/--qry-nucl-channel pair.
 
 image_features
@@ -1087,18 +1087,18 @@ def plot_debris_evaluation(
 # ============================================================
 #
 # calculate_scaling_factors.py and the QC report both expect one row per
-# object/image with per-channel stats as ch{N}__{stat} columns (N 1-indexed
+# object/image with per-channel stats as ch{N}__{stat} columns (N 0-indexed
 # over the final, cycle-merged channel count), rather than the long,
 # one-row-per-channel shape the measurement functions above produce. These
 # helpers do that pivot so it doesn't need a separate adapter step.
 def _pivot_channel_stats(df, meta_cols, stat_cols):
     """Pivot a long (one row per meta group x channel) dataframe to wide.
 
-    Each (meta group, stat) pair becomes a column named ch{channel+1}__{stat}.
+    Each (meta group, stat) pair becomes a column named ch{channel}__{stat}.
     """
     melted = df.melt(id_vars=meta_cols + ["channel"], value_vars=stat_cols,
                       var_name="stat", value_name="value")
-    melted["column_name"] = "ch" + (melted["channel"] + 1).astype(str) + "__" + melted["stat"]
+    melted["column_name"] = "ch" + melted["channel"].astype(str) + "__" + melted["stat"]
 
     wide = melted.pivot_table(index=meta_cols, columns="column_name", values="value", aggfunc="first")
     wide.columns.name = None
@@ -1143,7 +1143,7 @@ def build_object_features_wide(cell_measurement, ref_nucl_channel, qry_nucl_chan
 
     wide = _pivot_channel_stats(df, meta_cols, stat_cols)
 
-    registration_col = f"ch{ref_nucl_channel + 1}_ch{qry_nucl_channel + 1}__registration_corr"
+    registration_col = f"ch{ref_nucl_channel}_ch{qry_nucl_channel}__registration_corr"
     registration = (
         df[meta_cols + ["corr_registration"]]
         .drop_duplicates(subset=meta_cols)
@@ -1178,7 +1178,7 @@ def build_image_features_wide(image_measurement):
     # melt() doesn't carry row-wise extra columns through automatically -
     # repeat prefix/suffix once per stat_col so they line up with melted's rows.
     melted["stat"] = np.tile(prefix, len(stat_cols)) + melted["stat"] + np.tile(suffix, len(stat_cols))
-    melted["column_name"] = "ch" + (melted["channel"] + 1).astype(str) + "__" + melted["stat"]
+    melted["column_name"] = "ch" + melted["channel"].astype(str) + "__" + melted["stat"]
 
     wide = melted.pivot_table(index=meta_cols, columns="column_name", values="value", aggfunc="first")
     wide.columns.name = None

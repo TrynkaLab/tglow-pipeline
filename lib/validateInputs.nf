@@ -16,7 +16,7 @@ def WELL_RE() { return ~/^[A-Z]{1,2}[0-9]{2,3}$/ }
 
 // Values people commonly mistype in place of the "none" sentinel - these are
 // deliberately rejected everywhere rather than silently tolerated
-def BLANKISH() { return ["", "na", "n/a", SENTINEL(), "null", "nan", "false", "0"] }
+def BLANKISH() { return ["", "na", "n/a", SENTINEL(), "null", "nan", "false"] }
 
 def isBlankish(String value) {
     return value == null || BLANKISH().contains(value.trim().toLowerCase())
@@ -48,7 +48,7 @@ def checkRequired(String value, def pattern, String colName, String hint) {
 // value must be a comma-separated list of <positive integer>=<non-blank path> pairs,
 // with no channel number repeated - used for dc_psfs
 def checkPsfMap(String value, String colName) {
-    def hint = "comma-separated <channel>=<path> pairs (e.g. 1=psf1.tif,4=psf4.tif)"
+    def hint = "comma-separated <channel>=<path> pairs (e.g. 0=psf1.tif,3=psf4.tif)"
     def tokens = value.split(',')
 
     def malformed = tokens.find { token ->
@@ -110,7 +110,7 @@ def validateManifestContent(String path) {
         def dcPsfs = fields[colIndex.dc_psfs]
         if (dcPsfs != SENTINEL()) {
             def psfError = isBlankish(dcPsfs) ?
-                "dc_psfs '${dcPsfs}' is invalid - use comma-separated <channel>=<path> pairs (e.g. 1=psf1.tif,4=psf4.tif) or '${SENTINEL()}'" :
+                "dc_psfs '${dcPsfs}' is invalid - use comma-separated <channel>=<path> pairs (e.g. 0=psf1.tif,3=psf4.tif) or '${SENTINEL()}'" :
                 checkPsfMap(dcPsfs, "dc_psfs")
             rowErrors << psfError
         }

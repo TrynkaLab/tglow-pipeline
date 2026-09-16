@@ -1,5 +1,5 @@
 plate	channel	name	dynamic_range_feature	plate_offset_feature	sigmoid_lower_feature	sigmoid_upper_feature	control_population	measure_in
-P1	2	GFP	max	mean	background_mean	mean	negctrl	cell
-P1	1:in	DAPI_nuclear	max	mean	background_mean	mean	negctrl	nucleus
-P1	1:ex	DAPI_cytoplasmic	max	mean	background_mean	mean	negctrl	cell
-P2	2	GFP_cycle2	max	mean	background_mean	mean	negctrl	cell
+P1	1	GFP	max	mean	background_mean	mean	negctrl	cell
+P1	0:in	DAPI_nuclear	max	mean	background_mean	mean	negctrl	nucleus
+P1	0:ex	DAPI_cytoplasmic	max	mean	background_mean	mean	negctrl	cell
+P2	1	GFP_cycle2	max	mean	background_mean	mean	negctrl	cell

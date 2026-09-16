@@ -70,9 +70,9 @@ NO_CHANNEL_MAP = "NO_CHANNEL_MAP"
 def parse_channel_ref(value):
     """Parse a channel_map `channel` cell into (orig_channel, suffix).
 
-    "3" -> (2, None); "3:in" -> (2, "in"); "3:ex" -> (2, "ex"). Input is
-    1-indexed (manifest convention); orig_channel is returned 0-indexed
-    (channel_indices.tsv convention).
+    "2" -> (2, None); "2:in" -> (2, "in"); "2:ex" -> (2, "ex"). Both the
+    manifest convention and channel_indices.tsv are 0-indexed, so orig_channel
+    is returned unchanged.
     """
     parts = str(value).split(":")
 
@@ -86,7 +86,7 @@ def parse_channel_ref(value):
     else:
         raise ValueError(f"Invalid channel spec '{value}'. Expected 'N', 'N:in', or 'N:ex'.")
 
-    return int(orig_channel) - 1, suffix
+    return int(orig_channel), suffix
 
 
 def build_channel_lookups(channel_indices):
@@ -123,9 +123,9 @@ def resolve_final_channel(plate, orig_channel, suffix, base_lookup, mask_lookup)
     key = (plate, orig_channel)
     if key not in base_lookup:
         raise ValueError(
-            f"channel_map references plate '{plate}' channel {orig_channel + 1}, "
+            f"channel_map references plate '{plate}' channel {orig_channel}, "
             f"which was not found in channel_indices.tsv. Available channels for "
-            f"'{plate}': {sorted(c + 1 for (p, c) in base_lookup if p == plate)}"
+            f"'{plate}': {sorted(c for (p, c) in base_lookup if p == plate)}"
         )
 
     base_final = base_lookup[key]
@@ -136,7 +136,7 @@ def resolve_final_channel(plate, orig_channel, suffix, base_lookup, mask_lookup)
     mask_key = (plate, base_final, suffix)
     if mask_key not in mask_lookup:
         raise ValueError(
-            f"channel_map references plate '{plate}' channel {orig_channel + 1}:{suffix}, "
+            f"channel_map references plate '{plate}' channel {orig_channel}:{suffix}, "
             f"but that channel is not configured for masking (no matching "
             f"'mask {'inclusive' if suffix == 'in' else 'exclusive'}' row in channel_indices.tsv)."
         )
@@ -231,7 +231,7 @@ def resolve_nucl_channels(manifest_path, manifest_registration_path, base_lookup
                 f"registration manifest to read a reference_channel from instead."
             )
 
-        final = resolve_final_channel(plate, int(value) - 1, None, base_lookup, {})
+        final = resolve_final_channel(plate, int(value), None, base_lookup, {})
         return final, final
 
     manifest_registration = pd.read_csv(manifest_registration_path, sep="\t", dtype=str)
@@ -253,8 +253,8 @@ def resolve_nucl_channels(manifest_path, manifest_registration_path, base_lookup
             )
 
         qry_plate = query_plates[0]
-        ref_channel = int(row["reference_channel"]) - 1
-        qry_channel = int(query_channels[0]) - 1
+        ref_channel = int(row["reference_channel"])
+        qry_channel = int(query_channels[0])
 
         ref_final = resolve_final_channel(ref_plate, ref_channel, None, base_lookup, {})
         qry_final = resolve_final_channel(qry_plate, qry_channel, None, base_lookup, {})

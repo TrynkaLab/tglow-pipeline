@@ -9,16 +9,6 @@ def asBoolean(value) {
     return (value instanceof String) ? value.toBoolean() : !!value
 }
 
-// Convert a 1 indexed integer string to zero indexed integer
-def convertChannelType(String input) {
-    if (input.isInteger()) {
-        return (input.toInteger() - 1)
-    } else {
-        return -9
-    }        
-}
-
-
 // Parse the manfiest and extract what things should get flatfields
 def parseManifestFlatfields(String rn_manifest) {
     //def csvFile = new File(params.rn_manifest)
@@ -29,7 +19,6 @@ def parseManifestFlatfields(String rn_manifest) {
     def plate_channel_global = []
 
     // Skip header
-    // Substract one from the channel is python is 0 indexed
     // Returns a list of tuples, one for each plate channel with (plate, channel, pe_index)
     csvData.drop(1).eachWithIndex{ line, i ->
         def curLine = line.split('\t')
@@ -37,11 +26,11 @@ def parseManifestFlatfields(String rn_manifest) {
         if (curLine[2] != "none") {
             def curChannels = curLine[2].split(',')
             curChannels.each{ channel ->
-                plate_channel << tuple(curLine[0], channel.toInteger()-1, curLine[1])
+                plate_channel << tuple(curLine[0], channel.toInteger(), curLine[1])
 
                 // Save the first line as the global channel
                 if (i == 0) {
-                    plate_channel_global << tuple(curLine[0], channel.toInteger()-1, curLine[1])
+                    plate_channel_global << tuple(curLine[0], channel.toInteger(), curLine[1])
                 }
             }
         }

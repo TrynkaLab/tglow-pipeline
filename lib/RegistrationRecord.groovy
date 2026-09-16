@@ -12,9 +12,9 @@ class RegistrationRecord {
     static Map fromRow(Map row) {
         [
             ref_plate:    row.ref_plate,
-            ref_channel:  (row.ref_channel as Integer) - 1,
+            ref_channel:  (row.ref_channel as Integer),
             qry_plates:   row.qry_plates.split(',').toList(),
-            qry_channels: row.qry_channels.split(',').collect { (it as Integer) - 1 }
+            qry_channels: row.qry_channels.split(',').collect { (it as Integer) }
         ]
     }
 

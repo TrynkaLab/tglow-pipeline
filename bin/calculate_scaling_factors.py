@@ -90,9 +90,9 @@ CHANNEL_COLUMN_RE = re.compile(r"^ch(\d+)__(.+)$")
 def build_dynamic_range_channel_map(cell_df, q1):
     """Auto-build a channel_map for dynamic-range-only scaling (no channel_map/controls given).
 
-    measure_intensity writes ch{N}__{stat} columns (N 1-indexed over the final,
-    cycle-merged channel count - see channel_indices.tsv), so channel N maps to
-    channel_indices' 0-indexed `channel` == N - 1. Only dynamic_range_feature is
+    measure_intensity writes ch{N}__{stat} columns (N 0-indexed over the final,
+    cycle-merged channel count - see channel_indices.tsv), so channel N maps
+    directly to channel_indices' 0-indexed `channel`. Only dynamic_range_feature is
     populated; plate_offset_feature/sigmoid_lower_feature/sigmoid_upper_feature/
     control_population are left blank, which makes compute_plate_offsets fall
     back to plate_offset=1.0 and compute_sigmoid_params omit every channel from
@@ -118,7 +118,7 @@ def build_dynamic_range_channel_map(cell_df, q1):
                 f"(available stats: {sorted(m.group(2) for col in cell_df.columns for m in [CHANNEL_COLUMN_RE.match(col)] if m and int(m.group(1)) == n)})"
             )
         rows.append({
-            "channel": n - 1,
+            "channel": n,
             "name": f"ch{n}",
             "dynamic_range_feature": feature,
             "plate_offset_feature": np.nan,

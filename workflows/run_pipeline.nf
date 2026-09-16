@@ -2,7 +2,7 @@
 include { validateParameters } from 'plugin/nf-schema'
 
 // Processes
-include { convertChannelType; asBoolean } from '../lib/utils.nf'
+include { asBoolean } from '../lib/utils.nf'
 include  { checkParamsMain } from '../lib/checks.nf'
 include { deconvolute } from '../processes/decon.nf'
 include { register } from '../processes/registration.nf'

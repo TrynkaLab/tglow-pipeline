@@ -53,11 +53,10 @@ def main(args):
     image = image_reader.read_stack(image_query)
     cell_mask = cell_reader.read_stack(image_query)
 
-    channel_0idx = args.channel - 1
     _, masks = calculate_debris_mask(
         image=image,
         cell_mask=cell_mask,
-        channel=channel_0idx,
+        channel=args.channel,
         cellmask_expansion=args.cellmask_expansion,
         method=args.debris_method,
         value_norm=args.value_norm,
@@ -93,7 +92,7 @@ def main(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Render a debris-mask overlay PNG for one sampled image.")
     parser.add_argument("--path", required=True, help="Directory staged as <plate>/<row>/<col>/ holding the field's merged OME-TIFF and matching cell mask TIFF (same layout measure_intensity's own --path expects)")
-    parser.add_argument("--channel", type=int, required=True, help="1-indexed channel to evaluate (matches the ch<N>__ column convention)")
+    parser.add_argument("--channel", type=int, required=True, help="0-indexed channel to evaluate (matches the ch<N>__ column convention)")
     parser.add_argument("--plate", required=True)
     parser.add_argument("--well", required=True)
     parser.add_argument("--field", required=True)

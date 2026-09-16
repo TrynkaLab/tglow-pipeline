@@ -14,6 +14,9 @@ SCALING ONLY WORKS WITH 2 CYCLES ATM
 - Removed the subcell workflow, it was out of date
 - Cellprofiler features now published as parquet files aggregated per plate (when cpr_no_zip=false (default))
 
+### Breaking changes
+- Channel numbering is now 0-indexed everywhere, replacing a previous mix of conventions (1-indexed manifests/`channel_map`/`ch<N>__` output columns vs. 0-indexed internal state). Affected: the main manifest's `ff_channels`/`cp_nucl_channel`/`cp_cell_channel`/`dc_psfs`/`mask_channels` columns, the registration manifest's `reference_channel`/`query_channels`, `sc_channel_map`'s `channel` column, the `ff_channels` override param, and every `ch<N>__stat` output column (object_features/image_features parquet, QC report labels/columns). Existing manifests/channel_maps must be updated (subtract 1 from every channel value) before re-running against this version.
+
 ### Installation & dependencies
 - Eased install process, added enviroment.yml, now support a single enviroment
 - Updated to Python 3.11

@@ -23,7 +23,7 @@
         },
         "rn_manifest": {
           "type": "string",
-          "description": "Core manifest set ff_channels to none to not run basicpy set cp_cell_channel to none to not run cellpose set cp_nucl_channel to none to run cellpose without a nucleus channel If a registration manifest is provided, only reference plates will be run through cellpose. dc_psfs is a comma-separated list of <1-indexed channel>=<path> pairs, e.g. 1=psf1.tif,4=psf4.tif <plate> <index_xml> <channels> <ff_channels> <cp_nucl_channel> <cp_cell_channel> <dc_psfs> <mask_channels>",
+          "description": "Core manifest set ff_channels to none to not run basicpy set cp_cell_channel to none to not run cellpose set cp_nucl_channel to none to run cellpose without a nucleus channel If a registration manifest is provided, only reference plates will be run through cellpose. dc_psfs is a comma-separated list of <0-indexed channel>=<path> pairs, e.g. 0=psf1.tif,3=psf4.tif <plate> <index_xml> <channels> <ff_channels> <cp_nucl_channel> <cp_cell_channel> <dc_psfs> <mask_channels>",
           "format": "file-path",
           "mimetype": "text/csv"
         },
@@ -41,7 +41,7 @@
         },
         "sc_channel_map": {
           "type": "string",
-          "description": "Channel map TSV, also used by measure_intensity for --intensity-mask. Columns: plate, channel, name, dynamic_range_feature, plate_offset_feature, sigmoid_lower_feature, sigmoid_upper_feature, control_population, measure_in (optional skip_scaling/skip_sigmoid/skip_plate_offsets booleans too). channel is the ORIGINAL per-plate channel number (matching the main manifest's own convention, 1-indexed) - not the final cycle-merged index - optionally suffixed ':in'/':ex' to reference the inclusive/exclusive channel demultiplexed from masking that channel. plate says which manifest plate a row's channel belongs to. measure_in is 'cell' or 'nucleus' (default 'cell'), and drives which mask measure_intensity averages that channel's pixels over. control_population is a regex fullmatched against sc_control_list's control_type column (e.g. 'pos_control|neg_control' to pool two control types for one channel) - blank means every control well counts; if both sc_channel_map and sc_control_list are set, every non-blank control_population is validated at pipeline start to match at least one control_type, failing fast on typos. update_channel_map resolves channel/plate into final indices against finalize's channel_indices.tsv before calculate_scaling_factors/measure_intensity run. Optional - if null, a dynamic-range-only channel_map is auto-built from sc_autoscale_q1 for scaling, and every channel defaults to measure_in=cell.",
+          "description": "Channel map TSV, also used by measure_intensity for --intensity-mask. Columns: plate, channel, name, dynamic_range_feature, plate_offset_feature, sigmoid_lower_feature, sigmoid_upper_feature, control_population, measure_in (optional skip_scaling/skip_sigmoid/skip_plate_offsets booleans too). channel is the ORIGINAL per-plate channel number (matching the main manifest's own convention, 0-indexed) - not the final cycle-merged index - optionally suffixed ':in'/':ex' to reference the inclusive/exclusive channel demultiplexed from masking that channel. plate says which manifest plate a row's channel belongs to. measure_in is 'cell' or 'nucleus' (default 'cell'), and drives which mask measure_intensity averages that channel's pixels over. control_population is a regex fullmatched against sc_control_list's control_type column (e.g. 'pos_control|neg_control' to pool two control types for one channel) - blank means every control well counts; if both sc_channel_map and sc_control_list are set, every non-blank control_population is validated at pipeline start to match at least one control_type, failing fast on typos. update_channel_map resolves channel/plate into final indices against finalize's channel_indices.tsv before calculate_scaling_factors/measure_intensity run. Optional - if null, a dynamic-range-only channel_map is auto-built from sc_autoscale_q1 for scaling, and every channel defaults to measure_in=cell.",
           "format": "file-path",
           "mimetype": "text/tab-separated-values"
         },
@@ -165,7 +165,7 @@
         },
         "ff_channels": {
           "type": "string",
-          "description": "Channels to fit basicpy models on, leave null to run all channels specified in manifest (recommended). To not run basicpy for a plate, set channels to \"none\". Otherwise specify [[<plate>,<channel>,<index_xml>],...] to override manifest."
+          "description": "Channels to fit basicpy models on, leave null to run all channels specified in manifest (recommended). To not run basicpy for a plate, set channels to \"none\". Otherwise specify [[<plate>,<channel>,<index_xml>],...] to override manifest. <channel> is 0-indexed, same as the manifest's own ff_channels column."
         },
         "ff_nimg": {
           "type": "integer",

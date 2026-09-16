@@ -6,9 +6,9 @@ one channel, tying together `manifest.tsv`, `manifest_registration.tsv`,
 
 ## The setup
 
-- **Cycle 1** (`P1`, the reference plate): 3 channels - `DAPI` (1), `GFP` (2), `RFP` (3).
-- **Cycle 2** (`P2`, merged in via `manifest_registration.tsv`): 3 channels - `DAPI2` (1), `GFP2` (2), `RFP2` (3).
-- `P1`'s `DAPI` channel is masked (`mask_channels=1` in `manifest.tsv`), so it gets
+- **Cycle 1** (`P1`, the reference plate): 3 channels - `DAPI` (0), `GFP` (1), `RFP` (2).
+- **Cycle 2** (`P2`, merged in via `manifest_registration.tsv`): 3 channels - `DAPI2` (0), `GFP2` (1), `RFP2` (2).
+- `P1`'s `DAPI` channel is masked (`mask_channels=0` in `manifest.tsv`), so it gets
   split into an inclusive (nuclear) and exclusive (cytoplasmic) signal.
 
 `finalize` merges cycles in registration order, then appends mask
@@ -23,17 +23,17 @@ channels:
 ## `manifest.tsv`
 
 The core manifest - one row per plate/cycle. Channel numbers here are
-1-indexed and **original to that plate** (pre-registration, pre-merge) -
-the same convention `channel_map.tsv` uses. `cp_nucl_channel=1` on both
+0-indexed and **original to that plate** (pre-registration, pre-merge) -
+the same convention `channel_map.tsv` uses. `cp_nucl_channel=0` on both
 plates says `DAPI`/`DAPI2` are each plate's nucleus channel (used by
 Cellpose, and by `update_channel_map.py` to resolve
 `--ref-nucl-channel`/`--qry-nucl-channel` for measure_intensity's
-registration-correlation QC). `mask_channels=1` on `P1` enables the
+registration-correlation QC). `mask_channels=0` on `P1` enables the
 inclusive/exclusive split on `DAPI`.
 
 ## `manifest_registration.tsv`
 
-Merges `P2` onto `P1` as cycle 2, aligning on each plate's channel 1 (`DAPI`/`DAPI2`).
+Merges `P2` onto `P1` as cycle 2, aligning on each plate's channel 0 (`DAPI`/`DAPI2`).
 
 ## `channel_map.tsv`
 
@@ -44,9 +44,9 @@ Drives both `calculate_scaling_factors` (`dynamic_range_feature`/
 expressed the same way the manifest does - plate + original channel number -
 not the final merged index; `update_channel_map` (see
 `gamma/processes/scaling.nf`) resolves that against `finalize`'s own
-`channel_indices.tsv` before either downstream step runs. `1:in`/`1:ex`
+`channel_indices.tsv` before either downstream step runs. `0:in`/`0:ex`
 reference the inclusive/exclusive channels demultiplexed from masking
-channel 1. Only channels that actually need scaling/a non-default mask need
+channel 0. Only channels that actually need scaling/a non-default mask need
 a row here - `GFP2`/`RFP2`/`RFP` are left out and simply default to
 `measure_in=cell`, excluded from scaling.
 
@@ -54,10 +54,10 @@ Resolving this channel_map against the setup above produces:
 
 ```
 channel  name              dynamic_range_feature  ...  (was: plate  channel)
-1        GFP               max                    (P1, channel 2)
-6        DAPI_nuclear       max                    (P1, channel 1:in)
-7        DAPI_cytoplasmic   max                    (P1, channel 1:ex)
-4        GFP_cycle2         max                    (P2, channel 2)
+1        GFP               max                    (P1, channel 1)
+6        DAPI_nuclear       max                    (P1, channel 0:in)
+7        DAPI_cytoplasmic   max                    (P1, channel 0:ex)
+4        GFP_cycle2         max                    (P2, channel 1)
 ```
 
 and an `--intensity-mask` of `0:cell,1:cell,2:cell,3:cell,4:cell,5:cell,6:nucleus,7:cell`
