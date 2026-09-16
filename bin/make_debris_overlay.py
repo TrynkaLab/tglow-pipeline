@@ -1,0 +1,92 @@
+#!/usr/bin/env python
+
+"""QC Tab 7 helper: render one debris-mask overlay PNG for a single sampled
+(plate, well, field, channel) - the channel image (from finalize's published
+rr__processed_images/{unscaled,scaled} output) with the recomputed debris mask
+outlined in red.
+
+Run once per sample selected by select_debris_samples.py, via the
+qc_debris_samples Nextflow process (see processes/qc.nf). Output filename
+(<plate>_<well>_<field>_ch<channel>_pct<debris_percentage>_debris.png) is the
+exact naming convention tglow.qc.tab_debris.sample_debris_images expects -
+same "encode identifying metadata in the filename" convention
+make_decon_before_after.py/tab_decon.BEFORE_AFTER_RE already use.
+
+Debris mask is recomputed with calculate_debris_mask (imported directly from
+measure_intensity_features_with_debris.py) using the same fixed defaults
+measure_intensity itself uses (Otsu_log / cellmask_expansion=0 / value_norm=256
+- these aren't exposed as pipeline params, so there's only ever one value in
+practice), so the overlay matches what was actually measured.
+"""
+
+import argparse
+import logging
+import os
+
+import numpy as np
+import tifffile
+from matplotlib import pyplot as plt
+
+from measure_intensity_features_with_debris import calculate_debris_mask, prepare_image
+
+logging.basicConfig(format='%(asctime)s %(message)s')
+log = logging.getLogger(__name__)
+log.setLevel(logging.DEBUG)
+
+
+def main(args):
+    image = prepare_image(tifffile.imread(args.image))
+    cell_mask = tifffile.imread(args.mask)
+
+    channel_0idx = args.channel - 1
+    _, masks = calculate_debris_mask(
+        image=image,
+        cell_mask=cell_mask,
+        channel=channel_0idx,
+        cellmask_expansion=args.cellmask_expansion,
+        method=args.debris_method,
+        value_norm=args.value_norm,
+        return_masks=True,
+    )
+
+    display_img = masks["image"]
+    debris_mask = masks["debris_mask"]
+
+    os.makedirs(args.output, exist_ok=True)
+
+    finite = display_img[np.isfinite(display_img)]
+    vmax = np.percentile(finite, 99.5) if finite.size else 1
+    vmax = vmax or 1
+
+    fig, ax = plt.subplots(figsize=(6, 6))
+    ax.imshow(display_img, cmap="gray", vmin=0, vmax=vmax)
+    if debris_mask.any():
+        ax.contour(debris_mask, colors="red", linewidths=0.8)
+    ax.set_title(f"{args.plate} {args.well} field {args.field} - channel {args.channel}\ndebris%={args.debris_percentage}")
+    ax.axis("off")
+
+    pct_str = f"{float(args.debris_percentage):.1f}"
+    outfile = os.path.join(
+        args.output,
+        f"{args.plate}_{args.well}_{args.field}_ch{args.channel}_pct{pct_str}_debris.png",
+    )
+    fig.savefig(outfile, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+    log.info(f"Wrote {outfile}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Render a debris-mask overlay PNG for one sampled image.")
+    parser.add_argument("--image", required=True, help="Path to the field's merged OME-TIFF (finalize's rr__processed_images output)")
+    parser.add_argument("--mask", required=True, help="Path to the matching cell mask TIFF")
+    parser.add_argument("--channel", type=int, required=True, help="1-indexed channel to evaluate (matches the ch<N>__ column convention)")
+    parser.add_argument("--plate", required=True)
+    parser.add_argument("--well", required=True)
+    parser.add_argument("--field", required=True)
+    parser.add_argument("--debris_percentage", required=True, help="Measured debris percentage, embedded in the output filename/title")
+    parser.add_argument("--output", required=True, help="Output directory")
+    parser.add_argument("--cellmask-expansion", type=int, default=0, help="Cell mask expansion in pixels - must match the value measure_intensity used. Default: 0.")
+    parser.add_argument("--debris-method", default="Otsu_log", help="Debris thresholding method - must match the method measure_intensity used. Default: Otsu_log.")
+    parser.add_argument("--value-norm", type=int, default=256, help="Value normalisation for Otsu_log. Default: 256.")
+    args = parser.parse_args()
+    main(args)

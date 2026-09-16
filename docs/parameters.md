@@ -153,3 +153,4 @@
 | `qc_n_sample_registration` | Number of randomly sampled registration images shown (click-through) in Tab 2 | `integer` | 10 |  |  |
 | `qc_n_sample_decon` | Number of randomly sampled wells used to build the before/after decon comparison images in Tab 4 | `integer` | 10 |  |  |
 | `qc_plate_format` | Plate format used to lay out the Tab 1/5 per-plate heatmaps. 'auto' infers the format from the max row/col seen in the data; set explicitly to override. | `string` | auto |  |  |
+| `qc_n_sample_debris` | Number of highest-debris images (per channel, by debris_percentage) rendered as clickable examples in Tab 7 | `integer` | 10 |  |  |

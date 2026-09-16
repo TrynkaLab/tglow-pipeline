@@ -15,11 +15,11 @@ SCALING ONLY WORKS WITH 2 CYCLES ATM
 - Cellprofiler features now published as parquet files aggregated per plate (when cpr_no_zip=false (default))
 
 ### Installation & dependencies
-- Now support a single enviromenent
+- Eased install process, added enviroment.yml, now support a single enviroment
 - Updated to Python 3.11
-- Updated cellprofiler to 5.0, nightly build
-- Eased install process, added enviroment.yml
+- Updated cellprofiler to 5.0, nightly build (pinned to 5.0.0.dev690 for stability)
 - Migrated from AICSimageio to bioio
+- Updated to Nextflow 26.04
 
 ### Input & parameter changes
 - Dropped `-entry` (no longer supported by NF > 26.04), added `--workflow` to control which workflow gets executed
@@ -45,12 +45,17 @@ SCALING ONLY WORKS WITH 2 CYCLES ATM
 - By default, per well cellprofiler is not added to publishDir
 - Unscaled images can optionally be skipped in publishDir
 - Added creation of field matrix to stage workflow detailling how fields are organized spatially
+- Reworked the QC report's debris tab (Tab 7): per-plate/channel sortable summary table (images with/without debris, mean threshold, mean background), a parameter side table, and a clickable viewer for the highest-debris example images per channel
 
 ## Parameters:
 - Added `--workflow`
 - Added `--cpr_publish_features_per_well` (default `false`) to make staging of well level CellProfiler feature outputs (`rr__features/cellprofiler`) optional
 - Added `--sc_publish_unscaled` (default `true`) to make staging of the unscaled processed images (`rr__processed_images/unscaled`) optional
 - Added `--cpr_run_concat` (default `true`), `--cpr_merge_strategy`, `--cpr_parent_col` and `--cpr_child_pattern` to control the new per-plate CellProfiler aggregation step (`rr__features/cellprofiler_concat`)
+- Added `--sc_skip_debris_removal` (default `false`) to force sigmoid fitting to always use the bare (non-debris-removed) image feature; `calculate_scaling_factors` now automatically prefers an image's debris-removed (`_dbrm`) feature variant for sigmoid fitting whenever that image's own debris QC passes `sc_debris_min_ratio`/`sc_debris_max_pct`
+- Added  `sc_debris_max_pct`/`sc_debris_min_ratio` (Scaling section)
+- Added `--qc_n_sample_debris` (default `10`) - number of highest-debris example images shown per channel in Tab 7
+
 - Removed subcell parameters
 - `sc_` prefix now used for scaling parameters
 - `bp_` prefix (basicpy) renamed to `ff_` (flatfield)

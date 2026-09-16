@@ -535,6 +535,11 @@
           "default": "auto",
           "enum": ["auto", "24", "96", "384", "1536"],
           "description": "Plate format used to lay out the Tab 1/5 per-plate heatmaps. 'auto' infers the format from the max row/col seen in the data; set explicitly to override."
+        },
+        "qc_n_sample_debris": {
+          "type": "integer",
+          "default": 10,
+          "description": "Number of highest-debris images (per channel, by debris_percentage) rendered as clickable examples in Tab 7"
         }
       }
     }

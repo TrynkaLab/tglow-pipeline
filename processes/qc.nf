@@ -62,6 +62,88 @@ process qc_decon_samples {
 }
 
 
+// Picks the top qc_n_sample_debris highest-debris images per channel (by
+// ch<N>__debris_percentage) from image_features, for Tab 7's clickable example
+// viewer. See select_debris_samples.py.
+process qc_select_debris_samples {
+    label "tiny"
+
+    conda params.rn_conda_env
+    container params.rn_container
+
+    input:
+        path plate_dirs, stageAs: "measurements/*"
+        val n_samples
+    output:
+        path "debris_samples.tsv", emit: samples
+    script:
+        """
+        select_debris_samples.py --input measurements --n ${n_samples} --output debris_samples.tsv
+        """
+    stub:
+        """
+        printf "channel\\tplate\\trow\\tcol\\twell\\tfield\\tdebris_percentage\\n" > debris_samples.tsv
+        """
+}
+
+
+// Re-renders one debris-mask overlay PNG for a single (plate, well, field, channel)
+// picked by qc_select_debris_samples. Reads directly off finalize's already-published
+// rr__processed_images output (unscaled preferred - the version measure_intensity
+// itself reads - falling back to scaled for manual-scale-only runs where unscaled
+// was never published) rather than re-staging through stage_cellprofiler.py, since
+// only one version of the field is needed here (not a before/after pair like decon).
+// No separate barrier value needed (unlike registration/decon, which read a bare
+// filesystem path with no channel dependency of their own): debris_sample_rows
+// already derives from qc_select_debris_samples, which itself consumed
+// measurements_dir - by the time that resolves, every well's finalize output
+// (which measure_intensity depends on) has already been written.
+process qc_debris_samples {
+    label "tiny"
+
+    conda params.rn_conda_env
+    container params.rn_container
+
+    input:
+        tuple val(plate), val(row), val(col), val(well), val(field), val(channel), val(debris_percentage)
+        path processed_images_dir
+    output:
+        path "debris_samples/*.png", optional: true, emit: images
+    script:
+        """
+        mkdir -p debris_samples
+
+        # field-number-then-literal-separator globs (not a bare "${field}*") so field 1
+        # doesn't also pick up field 10/11/...'s files.
+        image_path=\$(ls ${processed_images_dir}/unscaled/${plate}/${row}/${col}/${field}.*.tiff 2>/dev/null | head -n1)
+        if [ -z "\$image_path" ]; then
+            image_path=\$(ls ${processed_images_dir}/scaled/${plate}/${row}/${col}/${field}.*.tiff 2>/dev/null | head -n1)
+        fi
+
+        mask_path=\$(ls ${processed_images_dir}/masks/${plate}/${row}/${col}/${field}_cell_mask_*.tiff 2>/dev/null | head -n1)
+
+        if [ -z "\$image_path" ] || [ -z "\$mask_path" ]; then
+            echo "No processed image/mask found for ${plate} ${well} field ${field} - skipping debris overlay" >&2
+        else
+            make_debris_overlay.py \
+            --image "\$image_path" \
+            --mask "\$mask_path" \
+            --channel ${channel} \
+            --plate ${plate} \
+            --well ${well} \
+            --field ${field} \
+            --debris_percentage ${debris_percentage} \
+            --output ./debris_samples
+        fi
+        """
+    stub:
+        """
+        mkdir -p debris_samples
+        touch debris_samples/${plate}_${well}_${field}_ch${channel}_pct0.0_debris.png
+        """
+}
+
+
 // Renders the final self-contained qc_report.html from whichever tabs are available.
 // Missing optional inputs are passed as NO_X placeholders (same convention used
 // elsewhere in the pipeline) - render_qc_report.py treats a nonexistent path as "tab
@@ -90,6 +172,7 @@ process qc_render_report {
         path decon_pngs, stageAs: "decon_samples/*"
         val show_scaling
         path scaling_index
+        path debris_pngs, stageAs: "debris_samples/*"
     output:
         path "qc_report.html"
     script:
@@ -116,7 +199,8 @@ process qc_render_report {
         ${decon_flag} \
         --decon_samples_dir decon_samples \
         ${scaling_flag} \
-        --scaling_index ${scaling_index}
+        --scaling_index ${scaling_index} \
+        --debris_samples_dir debris_samples
         """
     stub:
         """

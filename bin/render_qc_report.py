@@ -53,6 +53,7 @@ def main(args):
         decon_samples_dir=resolve_optional(args.decon_samples_dir),
         show_scaling=args.show_scaling,
         scaling_index_path=resolve_optional(args.scaling_index),
+        debris_samples_dir=resolve_optional(args.debris_samples_dir),
     )
 
 
@@ -72,6 +73,7 @@ if __name__ == "__main__":
     # Tab 7: debris
     parser.add_argument("--qc_debris_max_pct", type=float, default=10.0, help="Max ch<N>__debris_percentage for an image to count as passed")
     parser.add_argument("--qc_debris_min_ratio", type=float, default=1.2, help="Min ch<N>__threshold_mean_ratio for an image to count as passed")
+    parser.add_argument("--debris_samples_dir", default=None, help="Output dir of the qc_debris_samples process (highest-debris overlay PNGs), or a NO_X placeholder")
 
     # Tab 2: registration
     parser.add_argument("--registration_manifest", default=None, help="rn_manifest_registration.tsv path, or a NO_X placeholder")

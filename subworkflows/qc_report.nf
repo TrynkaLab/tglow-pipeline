@@ -1,7 +1,7 @@
 #!/usr/bin/env nextflow
 
 include { stage_as_plate as qc_stage_as_plate } from '../processes/intensity.nf'
-include { qc_decon_samples; qc_render_report } from '../processes/qc.nf'
+include { qc_decon_samples; qc_select_debris_samples; qc_debris_samples; qc_render_report } from '../processes/qc.nf'
 
 // Builds the self-contained QC report (params.qc_run). Tab 1 (general QC) is always
 // produced from measure_intensity's output (guaranteed present - qc_run requires
@@ -90,7 +90,6 @@ workflow qc_report {
         // across all plates.
         //------------------------------------------------------------------------
         show_decon = params.dc_run
-        show_decon = false
         if (show_decon) {
             if (has_registration) {
                 reg_first = manifest_registration.first()
@@ -138,6 +137,23 @@ workflow qc_report {
         show_scaling = params.sc_autoscale
 
         //------------------------------------------------------------------------
+        // Tab 7: debris - top qc_n_sample_debris highest-debris images per channel,
+        // rendered as debris-mask overlay PNGs. No show_debris flag (unlike
+        // decon/flatfield/scaling) - Tab 7 is column-presence-gated the same way
+        // Tab 5 already is, so this always attempts to run and degrades to "no
+        // samples" on its own.
+        //------------------------------------------------------------------------
+        debris_sample_rows = qc_select_debris_samples(measurements_dir, params.qc_n_sample_debris)
+            .samples
+            .splitCsv(header: true, sep: '\t')
+            .map { row -> tuple(row.plate, row.row, row.col, row.well, row.field, row.channel, row.debris_percentage) }
+
+        debris_images = qc_debris_samples(
+            debris_sample_rows,
+            file(params.rn_publish_dir + "/rr__processed_images"),
+        ).images.collect()
+
+        //------------------------------------------------------------------------
         // Render
         //------------------------------------------------------------------------
         qc_render_report(
@@ -156,6 +172,7 @@ workflow qc_report {
             decon_images,
             show_scaling,
             scaling_index_file,
+            debris_images,
         )
 
     emit:
