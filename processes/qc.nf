@@ -141,8 +141,8 @@ process qc_debris_samples {
             echo "No processed image/mask found for ${plate} ${well} field ${field} - skipping debris overlay" >&2
         else
             mkdir -p input/${plate}/${row}/${col}
-            ln -s "\$image_path" input/${plate}/${row}/${col}/
-            ln -s "\$mask_path" input/${plate}/${row}/${col}/
+            ln -s "\$(pwd)/\$image_path" input/${plate}/${row}/${col}/
+            ln -s "\$(pwd)/\$mask_path" input/${plate}/${row}/${col}/
 
             make_debris_overlay.py \
             --path input/ \
