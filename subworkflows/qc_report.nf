@@ -85,10 +85,11 @@ workflow qc_report {
         //
         // Deterministic (stride-based, no RNG) sample of qc_n_sample_decon wells -
         // keeps -resume stable and avoids needing a fixed seed across Groovy/Python.
-        // With registration, samples are drawn from the reference plate's wells only
-        // (using the first registration group when several exist - a QC convenience
-        // sample, not exhaustive coverage). Without registration, samples are drawn
-        // across all plates.
+        // With registration, samples are drawn from every registration group's
+        // reference plate (one candidate per (ref_plate, well) pair, deduplicated
+        // on that composite key since well IDs repeat across plates) - not just
+        // the first group. Without registration, samples are drawn across all
+        // plates.
         //------------------------------------------------------------------------
         dc_params_json = groovy.json.JsonOutput.toJson([
             dc_mode: params.dc_mode,
@@ -102,13 +103,12 @@ workflow qc_report {
         show_decon = params.dc_run
         if (show_decon) {
             if (has_registration) {
-                reg_first = manifest_registration.first()
-                sample_candidates = well_channel
-                    .combine(reg_first.map { r -> tuple(r.ref_plate, r.qry_plates) })
-                    .filter { plate, well, ref_plate, qry_plates -> plate == ref_plate }
-                    .map { plate, well, ref_plate, qry_plates -> tuple(well.well, ref_plate, qry_plates) }
-                    .unique { it[0] }
-                    .toSortedList { a, b -> a[0] <=> b[0] }
+                sample_candidates = manifest_registration
+                    .combine(well_channel)
+                    .filter { reg, plate, well -> plate == reg.ref_plate }
+                    .map { reg, plate, well -> tuple(well.well, reg.ref_plate, reg.qry_plates) }
+                    .unique { [it[0], it[1]] }
+                    .toSortedList { a, b -> (a[1] + a[0]) <=> (b[1] + b[0]) }
             } else {
                 sample_candidates = well_channel
                     .map { plate, well -> tuple(well.key, plate, well.well) }
@@ -159,11 +159,12 @@ workflow qc_report {
         ])
 
         //------------------------------------------------------------------------
-        // Tab 7: debris - top qc_n_sample_debris highest-debris images per channel,
-        // rendered as debris-mask overlay PNGs. No show_debris flag (unlike
-        // decon/flatfield/scaling) - Tab 7 is column-presence-gated the same way
-        // Tab 5 already is, so this always attempts to run and degrades to "no
-        // samples" on its own.
+        // Tab 7: debris - top qc_n_sample_debris highest-debris images per
+        // (channel, class) - "uncertain" and "trustworthy" - rendered as
+        // debris-mask overlay PNGs. No show_debris flag (unlike decon/flatfield/
+        // scaling) - Tab 7 is column-presence-gated the same way Tab 5 already
+        // is, so this always attempts to run and degrades to "no samples" on
+        // its own.
         //
         // Images/masks are fed from finalize_images_and_masks (a real per-well
         // channel dependency, same shape measure_intensity itself consumes), keyed
@@ -182,12 +183,12 @@ workflow qc_report {
             )
             .samples
             .splitCsv(header: true, sep: '\t')
-            .map { row -> tuple("${row.plate}:${row.well}".toString(), row.field, row.channel, row.debris_percentage) }
+            .map { row -> tuple("${row.plate}:${row.well}".toString(), row.field, row.channel, row.sample_class, row.debris_percentage) }
 
         debris_with_images = debris_sample_rows
             .combine(images_masks_by_well, by: 0)
-            .map { key, field, channel_num, debris_percentage, well, images, masks ->
-                tuple(well, field, channel_num, debris_percentage, images, masks)
+            .map { key, field, channel_num, sample_class, debris_percentage, well, images, masks ->
+                tuple(well, field, channel_num, sample_class, debris_percentage, images, masks)
             }
 
         // .ifEmpty([]) matters here, not just cosmetically: if debris_with_images

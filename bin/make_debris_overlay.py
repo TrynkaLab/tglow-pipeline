@@ -14,7 +14,7 @@ ImageQuery machinery measure_well itself uses (read_stack returns a proper CZYX
 array via OME-aware axis resolution), rather than a raw tifffile.imread that has
 no way to know which axis is actually the channel axis.
 
-Output filename (<plate>_<well>_<field>_ch<channel>_pct<debris_percentage>_debris.png)
+Output filename (<plate>_<well>_<field>_ch<channel>_<sample_class>_pct<debris_percentage>_debris.png)
 is the exact naming convention tglow.qc.tab_debris.sample_debris_images expects -
 same "encode identifying metadata in the filename" convention
 make_decon_before_after.py/tab_decon.BEFORE_AFTER_RE already use.
@@ -76,13 +76,13 @@ def main(args):
     ax.imshow(display_img, cmap="gray", vmin=0, vmax=vmax)
     if debris_mask.any():
         ax.contour(debris_mask, colors="red", linewidths=0.8)
-    ax.set_title(f"{args.plate} {args.well} field {args.field} - channel {args.channel}\ndebris%={args.debris_percentage}")
+    ax.set_title(f"{args.plate} {args.well} field {args.field} - channel {args.channel} ({args.sample_class})\ndebris%={args.debris_percentage}")
     ax.axis("off")
 
     pct_str = f"{float(args.debris_percentage):.1f}"
     outfile = os.path.join(
         args.output,
-        f"{args.plate}_{args.well}_{args.field}_ch{args.channel}_pct{pct_str}_debris.png",
+        f"{args.plate}_{args.well}_{args.field}_ch{args.channel}_{args.sample_class}_pct{pct_str}_debris.png",
     )
     fig.savefig(outfile, dpi=150, bbox_inches="tight")
     plt.close(fig)
@@ -96,6 +96,7 @@ if __name__ == "__main__":
     parser.add_argument("--plate", required=True)
     parser.add_argument("--well", required=True)
     parser.add_argument("--field", required=True)
+    parser.add_argument("--sample_class", required=True, help="Debris classification this sample belongs to ('uncertain' or 'trustworthy'), embedded in the output filename/title")
     parser.add_argument("--debris_percentage", required=True, help="Measured debris percentage, embedded in the output filename/title")
     parser.add_argument("--output", required=True, help="Output directory")
     parser.add_argument("--cellmask-expansion", type=int, default=0, help="Cell mask expansion in pixels - must match the value measure_intensity used. Default: 0.")

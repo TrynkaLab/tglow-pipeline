@@ -63,11 +63,10 @@ process qc_decon_samples {
 }
 
 
-// Picks the top qc_n_sample_debris highest-debris images per channel (by
-// ch<N>__debris_percentage, restricted to images that actually clear
-// sc_debris_max_pct/sc_debris_min_ratio - the same "with debris" criteria Tab 7's
-// summary table uses) from image_features, for Tab 7's clickable example viewer.
-// See select_debris_samples.py.
+// Picks the top qc_n_sample_debris highest-debris images per (channel, class) -
+// "uncertain" and "trustworthy", the same 3-way classification Tab 7's summary
+// table uses (see tab_debris.py) - from image_features, for Tab 7's clickable
+// example viewers. See select_debris_samples.py.
 process qc_select_debris_samples {
     label params.qc_label
 
@@ -89,7 +88,7 @@ process qc_select_debris_samples {
         """
     stub:
         """
-        printf "channel\\tplate\\trow\\tcol\\twell\\tfield\\tdebris_percentage\\n" > debris_samples.tsv
+        printf "channel\\tsample_class\\tplate\\trow\\tcol\\twell\\tfield\\tdebris_percentage\\n" > debris_samples.tsv
         """
 }
 
@@ -112,8 +111,10 @@ process qc_debris_samples {
         // channel_num, not "channel" - a val() input named "channel" is shadowed by
         // Nextflow's own top-level `channel` binding (an alias for nextflow.Channel)
         // inside script/stub string interpolation, so ${channel} silently resolves
-        // to "class nextflow.Channel" instead of the input value.
-        tuple val(well), val(field), val(channel_num), val(debris_percentage), path(images, stageAs: "input_images/*"), path(masks, stageAs: "input_masks/*")
+        // to "class nextflow.Channel" instead of the input value. sample_class (not
+        // "class") avoids the same class of bug - every Groovy object has an
+        // implicit .class property.
+        tuple val(well), val(field), val(channel_num), val(sample_class), val(debris_percentage), path(images, stageAs: "input_images/*"), path(masks, stageAs: "input_masks/*")
     output:
         path "debris_samples/*.png", optional: true, emit: images
     script:
@@ -128,13 +129,14 @@ process qc_debris_samples {
         --plate ${well.plate} \
         --well ${well.well} \
         --field ${field} \
+        --sample_class ${sample_class} \
         --debris_percentage ${debris_percentage} \
         --output ./debris_samples
         """
     stub:
         """
         mkdir -p debris_samples
-        touch debris_samples/${well.plate}_${well.well}_${field}_ch${channel_num}_pct0.0_debris.png
+        touch debris_samples/${well.plate}_${well.well}_${field}_ch${channel_num}_${sample_class}_pct0.0_debris.png
         """
 }
 
