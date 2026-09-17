@@ -27,7 +27,9 @@ workflow qc_report {
         decon_out                     // tuple(well, manifest, path) from deconvolute, or Channel.empty() if !dc_run
         registration_out              // tuple(well, RegistrationRecord, path) from register, or Channel.empty() if !has_registration
         scaling_index_file            // estimate_scaling_factors.out.scaling_index_file (real file, or NO_SCALING_INDEX)
-        finalize_images_and_masks      // tuple(well, images, masks) - finalize_images.out.finalize_images_and_masks
+        measured_images_and_masks      // tuple(well, images, masks) - finalize_images.out.measured_images_and_masks
+                                       // (the exact images measure_intensity measured, NOT necessarily the final
+                                       // rescaled images - see finalize_images.nf's comment on that emit)
 
     main:
         //------------------------------------------------------------------------
@@ -166,13 +168,16 @@ workflow qc_report {
         // is, so this always attempts to run and degrades to "no samples" on
         // its own.
         //
-        // Images/masks are fed from finalize_images_and_masks (a real per-well
-        // channel dependency, same shape measure_intensity itself consumes), keyed
-        // by well.key ("<plate>:<well>", see lib/Well.groovy) and fanned out against
-        // debris_sample_rows via combine(by: 0) - several debris samples can share
-        // the same well, so this is a many-to-one join, not a 1:1 pairing.
+        // Images/masks are fed from measured_images_and_masks (a real per-well
+        // channel dependency, the exact images measure_intensity itself measured -
+        // NOT finalize_images_and_masks, which is the final rescaled artifact when
+        // scaling runs as a separate pass, a different set of pixel values than what
+        // produced the sampled debris_percentage), keyed by well.key ("<plate>:<well>",
+        // see lib/Well.groovy) and fanned out against debris_sample_rows via
+        // combine(by: 0) - several debris samples can share the same well, so this
+        // is a many-to-one join, not a 1:1 pairing.
         //------------------------------------------------------------------------
-        images_masks_by_well = finalize_images_and_masks
+        images_masks_by_well = measured_images_and_masks
             .map { well, images, masks -> tuple(well.key, well, images, masks) }
 
         debris_sample_rows = qc_select_debris_samples(

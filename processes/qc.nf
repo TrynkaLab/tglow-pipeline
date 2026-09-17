@@ -95,8 +95,8 @@ process qc_select_debris_samples {
 
 // Re-renders one debris-mask overlay PNG for a single (plate, well, field, channel)
 // picked by qc_select_debris_samples. Images/masks are fed from
-// finalize_images_and_masks (see qc_report.nf) - a real per-well channel
-// dependency, the same shape measure_intensity itself consumes - and staged the
+// measured_images_and_masks (see qc_report.nf) - the exact images measure_intensity
+// itself measured, not necessarily the final rescaled images - and staged the
 // same way processes/intensity.nf's own measure_intensity process does
 // (path(..., stageAs: "input_images/*")), so make_debris_overlay.py can read them
 // with the same AICSImageReader/ImageQuery path measure_well itself uses, instead

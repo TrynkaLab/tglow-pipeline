@@ -320,7 +320,7 @@ workflow run_pipeline {
                 decon_out,
                 registration_out,
                 finalize_images.out.scaling_index_file,
-                finalize_images.out.finalize_images_and_masks,
+                finalize_images.out.measured_images_and_masks,
             )
         }
 

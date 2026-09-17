@@ -69,15 +69,22 @@ def main(args):
     os.makedirs(args.output, exist_ok=True)
 
     finite = display_img[np.isfinite(display_img)]
-    vmax = np.percentile(finite, 99.5) if finite.size else 1
+    if args.normalize_to_max:
+        vmax = finite.max() if finite.size else 1
+    else:
+        vmax = np.percentile(finite, 99.5) if finite.size else 1
     vmax = vmax or 1
 
-    fig, ax = plt.subplots(figsize=(6, 6))
-    ax.imshow(display_img, cmap="gray", vmin=0, vmax=vmax)
+    fig, (ax_without, ax_with) = plt.subplots(1, 2, figsize=(12, 6))
+    for ax in (ax_without, ax_with):
+        im = ax.imshow(display_img, cmap="gray", vmin=0, vmax=vmax)
+        ax.axis("off")
+    ax_without.set_title("Without debris mask")
+    ax_with.set_title("With debris mask")
     if debris_mask.any():
-        ax.contour(debris_mask, colors="red", linewidths=0.8)
-    ax.set_title(f"{args.plate} {args.well} field {args.field} - channel {args.channel} ({args.sample_class})\ndebris%={args.debris_percentage}")
-    ax.axis("off")
+        ax_with.contour(debris_mask, colors="red", linewidths=0.8)
+    fig.colorbar(im, ax=[ax_without, ax_with], shrink=0.8, label="Intensity")
+    fig.suptitle(f"{args.plate} {args.well} field {args.field} - channel {args.channel} ({args.sample_class})\ndebris%={args.debris_percentage}")
 
     pct_str = f"{float(args.debris_percentage):.1f}"
     outfile = os.path.join(
@@ -102,5 +109,9 @@ if __name__ == "__main__":
     parser.add_argument("--cellmask-expansion", type=int, default=0, help="Cell mask expansion in pixels - must match the value measure_intensity used. Default: 0.")
     parser.add_argument("--debris-method", default="Otsu_log", help="Debris thresholding method - must match the method measure_intensity used. Default: Otsu_log.")
     parser.add_argument("--value-norm", type=int, default=256, help="Value normalisation for Otsu_log. Default: 256.")
+    parser.add_argument("--normalize-to-max", action=argparse.BooleanOptionalAction, default=False,
+                         help="Scale the displayed intensity range to this image's own max pixel value, instead of "
+                              "the default 99.5th-percentile clip (which is more robust to a single hot-pixel outlier "
+                              "dominating the contrast). Default: false.")
     args = parser.parse_args()
     main(args)

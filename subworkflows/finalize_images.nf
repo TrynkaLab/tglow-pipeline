@@ -251,9 +251,20 @@ workflow finalize_images {
         //------------------------------------------------------------------------
         // Block 3: paths converge again, and the output is used to make cellcrops
         //------------------------------------------------------------------------
-        
+
         // Combined channel of well, images, masks - used by downstream steps that need both
         finalize_images_and_masks = images_out.join(finalize_out.mask_output, by: 0)
+
+        // Same idea, but always the exact images measure_intensity measured (identical
+        // join expression to the measure_intensity() call above) - NOT necessarily
+        // images_out above. When scaling runs as a separate pass (sc_scale_in_finalize=false,
+        // the default), images_out is rescale's output, a different set of pixel values
+        // than the unscaled images measure_intensity actually measured. The QC report's
+        // debris tab re-renders a debris mask from the sample's raw pixels and must use
+        // this - the SAME images the reported debris_percentage came from - or the
+        // recomputed mask silently corresponds to a different intensity distribution than
+        // the number shown next to it.
+        measured_images_and_masks = finalize_out.processed_output.join(finalize_out.mask_output, by: 0)
 
         if (rn_make_cellcrops) {
             if (rn_manifest_registration != null) {
@@ -317,6 +328,7 @@ workflow finalize_images {
 
     emit:
         finalize_images_and_masks = finalize_images_and_masks
+        measured_images_and_masks = measured_images_and_masks
         measurements = measure_intensity.out.measurements
         scaling_index_file = scaling_index_file
 }

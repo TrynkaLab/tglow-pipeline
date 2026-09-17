@@ -78,7 +78,7 @@ def main(args):
     for channel in range(n_channels):
         fig, axes = plt.subplots(1, 2, figsize=(8, 4))
         for ax, img, title in zip(axes, [before_channels[channel], after_channels[channel]], ["Before decon", "After decon"]):
-            vmax = np.percentile(img, 99.5) or 1
+            vmax = (img.max() if args.normalize_to_max else np.percentile(img, 99.5)) or 1
             ax.imshow(img, cmap="gray", vmin=0, vmax=vmax)
             ax.set_title(title)
             ax.axis("off")
@@ -98,5 +98,9 @@ if __name__ == "__main__":
     parser.add_argument("--well", required=True, help="Well ID, e.g. A01 (used in output filenames)")
     parser.add_argument("--output", required=True, help="Output directory for the before/after PNGs")
     parser.add_argument("--crop_pct", type=float, default=25.0, help="Center crop applied to each channel before plotting, as a %% of the original width/height (100 = no crop). Default: 25.")
+    parser.add_argument("--normalize-to-max", action=argparse.BooleanOptionalAction, default=False,
+                         help="Scale each panel's displayed intensity range to its own actual max pixel value, instead of "
+                              "the default 99.5th-percentile clip (which is more robust to a single hot-pixel outlier "
+                              "dominating the contrast). Default: false.")
     args = parser.parse_args()
     main(args)
