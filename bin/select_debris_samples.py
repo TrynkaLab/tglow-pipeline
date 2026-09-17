@@ -1,24 +1,27 @@
 #!/usr/bin/env python
 
-"""QC Tab 7 helper: pick the top-N highest-debris images per channel, for both the
-"uncertain" and "trustworthy" classes.
+"""QC Tab 7 helper: pick the top-N highest-debris images per channel, for the
+"untrustworthy" ("no debris"), "uncertain" and "trustworthy" ("debris") classes.
 
 Reads image_features (same per-plate directory layout calculate_scaling_factors.py
 and the QC report already read, via tglow.qc.io.load_measurements) and, for every
 channel with a ch<N>__debris_percentage column, writes the N rows with the highest
-debris_percentage in each class to a TSV - plate/row/col/well/field identify the
-image, channel/sample_class/debris_percentage say why it was picked.
+debris_percentage (or, for "untrustworthy", the highest threshold_mean_ratio) in
+each class to a TSV - plate/row/col/well/field identify the image,
+channel/sample_class/debris_percentage say why it was picked.
 
-Both classes mirror tab_debris.py's module docstring (see there for the full
-three-way split): "uncertain" (threshold_mean_ratio >= debris_min_ratio AND
-debris_percentage >= debris_max_pct) and "trustworthy" (threshold_mean_ratio >=
-debris_min_ratio AND debris_percentage < debris_max_pct), each ranked by
-debris_percentage descending - "trustworthy" surfaces the highest-debris images
-that still passed, useful for sanity-checking how dirty a "clean" image can still
-be right at the threshold boundary. A low ratio makes the threshold itself
-untrustworthy, so those rows are excluded from both classes regardless of
-debris_percentage - and a run with no qualifying images for a channel/class
-yields zero samples for it rather than N.
+All three classes mirror tab_debris.py's module docstring (see there for the full
+three-way split): "untrustworthy" (threshold_mean_ratio < debris_min_ratio - the
+threshold is too close to the background mean to trust debris_percentage at all,
+so this class is ranked by ratio descending instead - the borderline "maybe
+actually fine" cases just below the trust boundary, useful for sanity-checking
+where debris_min_ratio is set), "uncertain" (threshold_mean_ratio >=
+debris_min_ratio AND debris_percentage >= debris_max_pct) and "trustworthy"
+(threshold_mean_ratio >= debris_min_ratio AND debris_percentage < debris_max_pct),
+both ranked by debris_percentage descending - "trustworthy" surfaces the
+highest-debris images that still passed, useful for sanity-checking how dirty a
+"clean" image can still be right at the threshold boundary. A run with no
+qualifying images for a channel/class yields zero samples for it rather than N.
 
 Consumed by gamma/processes/qc.nf's qc_debris_samples, which re-renders each
 selected (plate, row, col, well, field, channel, sample_class) as a debris-mask
@@ -43,14 +46,20 @@ CHANNEL_COLUMN_RE = re.compile(r"^ch(\d+)__debris_percentage$")
 # column literally named "class" would be shadowed the same way a process input
 # named "channel" is shadowed by Nextflow's own top-level `channel` binding (see
 # processes/qc.nf's qc_debris_samples).
-OUTPUT_COLUMNS = ["channel", "sample_class", "plate", "row", "col", "well", "field", "debris_percentage"]
+OUTPUT_COLUMNS = ["channel", "sample_class", "plate", "row", "col", "well", "field", "debris_percentage", "threshold_mean_ratio"]
 
 CLASS_UNCERTAIN = "uncertain"
 CLASS_TRUSTWORTHY = "trustworthy"
+CLASS_UNTRUSTWORTHY = "untrustworthy"
 
 
 def select_debris_samples(image_features, n, debris_max_pct, debris_min_ratio):
-    """Top n rows by debris_percentage for each (channel, class), concatenated into one long dataframe."""
+    """Top n rows per (channel, class), concatenated into one long dataframe.
+
+    "untrustworthy" is ranked by threshold_mean_ratio descending rather than
+    debris_percentage - its whole point is that the ratio is too low to trust the
+    percentage, so the percentage isn't a meaningful ranking criterion there.
+    """
     channels = sorted(
         int(m.group(1)) for col in image_features.columns for m in [CHANNEL_COLUMN_RE.match(col)] if m
     )
@@ -65,14 +74,16 @@ def select_debris_samples(image_features, n, debris_max_pct, debris_min_ratio):
 
         df = image_features[["plate", "row", "col", "well", "field", pct_col, ratio_col]].dropna(subset=[pct_col, ratio_col])
         trustworthy_ratio_df = df[df[ratio_col] >= debris_min_ratio]
+        untrustworthy_ratio_df = df[df[ratio_col] < debris_min_ratio]
 
         classes = [
-            (CLASS_UNCERTAIN, trustworthy_ratio_df[trustworthy_ratio_df[pct_col] >= debris_max_pct]),
-            (CLASS_TRUSTWORTHY, trustworthy_ratio_df[trustworthy_ratio_df[pct_col] < debris_max_pct]),
+            (CLASS_UNTRUSTWORTHY, untrustworthy_ratio_df, ratio_col),
+            (CLASS_UNCERTAIN, trustworthy_ratio_df[trustworthy_ratio_df[pct_col] >= debris_max_pct], pct_col),
+            (CLASS_TRUSTWORTHY, trustworthy_ratio_df[trustworthy_ratio_df[pct_col] < debris_max_pct], pct_col),
         ]
 
-        for sample_class, class_df in classes:
-            top = class_df.sort_values(pct_col, ascending=False).head(n)
+        for sample_class, class_df, sort_col in classes:
+            top = class_df.sort_values(sort_col, ascending=False).head(n)
 
             for _, row in top.iterrows():
                 rows.append({
@@ -84,6 +95,7 @@ def select_debris_samples(image_features, n, debris_max_pct, debris_min_ratio):
                     "well": row["well"],
                     "field": row["field"],
                     "debris_percentage": row[pct_col],
+                    "threshold_mean_ratio": row[ratio_col],
                 })
 
     return pd.DataFrame(rows, columns=OUTPUT_COLUMNS)

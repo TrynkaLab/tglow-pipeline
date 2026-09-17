@@ -229,7 +229,7 @@ def calculate_log_otsu(pixels, value_norm=256):
     data_log = np.log(data_log)
 
     # Calculate Otsu on log-transformed data
-    otsu_log = threshold_otsu(data_log)
+    otsu_log = threshold_otsu(data_log, nbins=5000)
 
     # Convert threshold back to original intensity scale
     otsu_threshold = np.exp(otsu_log)
@@ -512,7 +512,7 @@ def measure_image_features(image, channel_list):
             continue
 
         try:
-            otsu_value = threshold_otsu(values)
+            otsu_value = threshold_otsu(values, nbins=5000)
         except Exception as exc:
             LOGGER.warning(f"Otsu threshold failed for channel {channel}: {exc}")
             otsu_value = np.nan
@@ -780,7 +780,7 @@ def calculate_debris_mask(
 
     # Calculate threshold
     threshold_funcs = {
-        "OTSU": threshold_otsu,
+        "OTSU": lambda v: threshold_otsu(v, nbins=5000),
         "OTSU_LOG": lambda v: calculate_log_otsu(v, value_norm=value_norm),
         "MCE": threshold_li,
     }

@@ -33,7 +33,7 @@ SCALING ONLY WORKS WITH 2 CYCLES ATM
 
 ## Bugfixes
 - Fixed index_images & index_cellcrops re-triggering unnecessarily due to `.last()`; now uses a fingerprint-based approach that checks modification times without needing to stage every input file
-- Fixed the QC report's debris tab (Tab 7) recomputing its sample overlay images from the final rescaled images whenever scaling ran as a separate pass (the default, `sc_scale_in_finalize=false`) instead of the unscaled images `measure_intensity` actually measured - the recomputed debris mask could look wildly different (e.g. covering most of the image) from the reported debris_percentage, since thresholding is sensitive to the rescaled pixel values. The overlay now always reads the same images that were measured.
+
 
 ## Minor changes:
 - Plates are now automatically renamed during staging to the plate name provided in the manifest, instead of the name from the PE index file

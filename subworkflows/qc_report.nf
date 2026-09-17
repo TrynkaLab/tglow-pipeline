@@ -168,8 +168,8 @@ workflow qc_report {
 
         //------------------------------------------------------------------------
         // Tab 7: debris - top qc_n_sample_debris highest-debris images per
-        // (channel, class) - "uncertain" and "trustworthy" - rendered as
-        // debris-mask overlay PNGs. No show_debris flag (unlike decon/flatfield/
+        // (channel, class) - "untrustworthy", "uncertain" and "trustworthy" -
+        // rendered as debris-mask overlay PNGs. No show_debris flag (unlike decon/flatfield/
         // scaling) - Tab 7 is column-presence-gated the same way Tab 5 already
         // is, so this always attempts to run and degrades to "no samples" on
         // its own.
@@ -194,12 +194,12 @@ workflow qc_report {
             )
             .samples
             .splitCsv(header: true, sep: '\t')
-            .map { row -> tuple("${row.plate}:${row.well}".toString(), row.field, row.channel, row.sample_class, row.debris_percentage) }
+            .map { row -> tuple("${row.plate}:${row.well}".toString(), row.field, row.channel, row.sample_class, row.debris_percentage, row.threshold_mean_ratio) }
 
         debris_with_images = debris_sample_rows
             .combine(images_masks_by_well, by: 0)
-            .map { key, field, channel_num, sample_class, debris_percentage, well, images, masks ->
-                tuple(well, field, channel_num, sample_class, debris_percentage, images, masks)
+            .map { key, field, channel_num, sample_class, debris_percentage, threshold_ratio, well, images, masks ->
+                tuple(well, field, channel_num, sample_class, debris_percentage, threshold_ratio, images, masks)
             }
 
         // .ifEmpty([]) matters here, not just cosmetically: if debris_with_images

@@ -114,7 +114,7 @@ process qc_debris_samples {
         // to "class nextflow.Channel" instead of the input value. sample_class (not
         // "class") avoids the same class of bug - every Groovy object has an
         // implicit .class property.
-        tuple val(well), val(field), val(channel_num), val(sample_class), val(debris_percentage), path(images, stageAs: "input_images/*"), path(masks, stageAs: "input_masks/*")
+        tuple val(well), val(field), val(channel_num), val(sample_class), val(debris_percentage), val(threshold_ratio), path(images, stageAs: "input_images/*"), path(masks, stageAs: "input_masks/*")
     output:
         path "debris_samples/*.png", optional: true, emit: images
     script:
@@ -131,12 +131,13 @@ process qc_debris_samples {
         --field ${field} \
         --sample_class ${sample_class} \
         --debris_percentage ${debris_percentage} \
+        --threshold_ratio ${threshold_ratio} \
         --output ./debris_samples
         """
     stub:
         """
         mkdir -p debris_samples
-        touch debris_samples/${well.plate}_${well.well}_${field}_ch${channel_num}_${sample_class}_pct0.0_debris.png
+        touch debris_samples/${well.plate}_${well.well}_${field}_ch${channel_num}_${sample_class}_pct0.0_ratio0.0_debris.png
         """
 }
 
