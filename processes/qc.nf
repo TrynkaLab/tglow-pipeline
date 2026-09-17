@@ -160,6 +160,7 @@ process qc_render_report {
         path registration_manifest_file
         val registration_barrier
         path registration_images_dir
+        val rg_params_json
         val show_flatfield
         val flatfield_barrier
         path flatfields_dir
@@ -187,6 +188,7 @@ process qc_render_report {
         --blacklist ${blacklist_file} \
         --registration_manifest ${registration_manifest_file} \
         --registration_images_dir ${registration_images_dir} \
+        --rg_params '${rg_params_json}' \
         --qc_regcor ${params.sc_registration_thresh} \
         --qc_registration_pattern ${params.sc_registration_pattern} \
         --qc_plate_format ${params.qc_plate_format} \
