@@ -57,6 +57,12 @@ workflow qc_report {
             registration_barrier = Channel.value(true)
         }
 
+        rg_params_json = groovy.json.JsonOutput.toJson([
+            rg_mode: params.rg_mode,
+            rg_offset_x: params.rg_offset_x,
+            rg_offset_y: params.rg_offset_y,
+        ])
+
         //------------------------------------------------------------------------
         // Tab 3: flatfields
         //------------------------------------------------------------------------
@@ -214,6 +220,7 @@ workflow qc_report {
             manifest_registration_file,
             registration_barrier,
             registration_images_dir,
+            rg_params_json,
             show_flatfield,
             flatfield_barrier,
             flatfields_dir,
