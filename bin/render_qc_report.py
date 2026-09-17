@@ -30,7 +30,6 @@ def resolve_optional(path):
 
 
 def main(args):
-    rg_params = json.loads(args.rg_params) if args.rg_params else {}
     ff_params = json.loads(args.ff_params) if args.ff_params else {}
     dc_params = json.loads(args.dc_params) if args.dc_params else {}
     sc_params = json.loads(args.sc_params) if args.sc_params else {}
@@ -46,7 +45,6 @@ def main(args):
         qc_registration_pattern=args.qc_registration_pattern,
         qc_plate_format=args.qc_plate_format,
         qc_n_sample_registration=args.qc_n_sample_registration,
-        rg_params=rg_params,
         qc_debris_max_pct=args.qc_debris_max_pct,
         qc_debris_min_ratio=args.qc_debris_min_ratio,
         show_flatfield=args.show_flatfield,
@@ -86,7 +84,6 @@ if __name__ == "__main__":
     # Tab 2: registration
     parser.add_argument("--registration_manifest", default=None, help="rn_manifest_registration.tsv path, or a NO_X placeholder")
     parser.add_argument("--registration_images_dir", default=None, help="Root dir of registration PNGs (rr../registration), or a NO_X placeholder")
-    parser.add_argument("--rg_params", default=None, help="JSON dict of rg_* param values, for the Tab 2 settings sidebar")
 
     # Tab 3: flatfields
     parser.add_argument("--show_flatfield", action="store_true", default=False)
