@@ -62,9 +62,13 @@ the map, so `update_channel_map` prefixes each value with its own row's
 resolved channel: `max` on cycle 2's channel 1 becomes `ch4__max`. Writing a
 value out in full (`ch0__background_mean`) opts out, which is how a row points
 at a *different* channel's feature on purpose. Leaving one blank opts the
-channel out of that step - `none`/`na` are accepted as spellings of blank and
-resolve to an empty cell, rather than being prefixed into a `ch4__none`
-column that doesn't exist.
+channel out of that step.
+
+Anywhere in the channel_map, an optional column can be left blank or written
+as `none`/`na`/`n/a`/`null` - the same sentinels the pipeline's startup checks
+accept. `update_channel_map` resolves all of them to an empty cell, so a blank
+`*_feature` column doesn't become a `ch4__none` column that doesn't exist, and
+a blank `sigmoid_from_channel` isn't looked up as a channel named `none`.
 
 `sigmoid_lower_feature`/`sigmoid_upper_feature` bracket the soft threshold:
 the sigmoid reaches `sc_sigmoid_tol` at the lower value and `1 - tol` at the

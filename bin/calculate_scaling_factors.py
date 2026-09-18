@@ -37,6 +37,13 @@ REQUIRED_CHANNEL_MAP_COLS = [
 # Optional channel_map columns; missing entirely or blank per-row both default to False.
 TRUE_VALUES = {"true", "t", "1", "yes", "y"}
 
+# Spellings of "not set" in a hand-written channel_map. Kept in step with
+# update_channel_map.py's is_unset, which blanks these before writing the resolved
+# map - repeated here because a channel_map can also reach this script unresolved,
+# and because lowercase "none"/"na" survive pd.read_csv's default na_values as
+# literal strings rather than arriving as NaN.
+UNSET_VALUES = {"", "none", "na", "n/a", "nan", "null"}
+
 # Columns copied wholesale by sigmoid_from_channel - the fitted curve plus the
 # quantiles it was fit from, so the QC report can still draw it (tab_scaling
 # needs sigmoid_x2 to set the curve's x-range).
@@ -504,11 +511,18 @@ def compute_sigmoid_params(scaling_index, channel_map, image_df, controls, plate
 
 
 def _sigmoid_source_name(ch_row):
-    """A channel_map row's sigmoid_from_channel as a stripped name, or None when blank/absent."""
+    """A channel_map row's sigmoid_from_channel as a stripped name, or None when unset.
+
+    Unset covers the UNSET_VALUES sentinels as well as NaN - otherwise "none" is
+    taken as a channel name, matches nothing, and the row is rejected as pointing
+    at a channel that does not exist.
+    """
     val = ch_row.get("sigmoid_from_channel")
     if pd.isna(val):
         return None
-    return str(val).strip() or None
+
+    text = str(val).strip()
+    return None if text.lower() in UNSET_VALUES else text
 
 
 def apply_sigmoid_from_channel(scaling_index, channel_map, skip_sigmoid=False):

@@ -35,9 +35,12 @@ The four *_feature columns name just the measured statistic (`max`,
 ch<final>__<stat> columns, and the final index isn't knowable up front, each
 value is prefixed with its own row's resolved channel here. Writing a value
 out in full (`ch0__background_mean`) opts out, which is how a row points at
-another channel's feature on purpose - see prefix_feature. A blank (or
-"none"/"na") value means the channel opts out of that step and is written
-out as an NA.
+another channel's feature on purpose - see prefix_feature.
+
+Every optional column accepts the UNSET_VALUES sentinels ("none", "na", ...)
+as spellings of blank, matching validateInputs.nf's own BLANKISH check, and
+all of them are written out as a real NA - both this script's consumers test
+these columns with pd.isna().
 
 Keying the channel_map by cycle rather than by plate is what lets one map cover
 a whole run: with several independent reference-plate groups (e.g. one per
@@ -94,6 +97,15 @@ FEATURE_COLS = [
     "sigmoid_upper_feature",
 ]
 
+# Columns naming something (a control population, another channel_map row) rather than
+# a measured feature. They are never channel-qualified, but an unset value still has to
+# reach the updated map as a real NA - both consumers in calculate_scaling_factors.py
+# test them with pd.isna(), and a literal "none" is a name that matches nothing.
+NAME_COLS = [
+    "control_population",
+    "sigmoid_from_channel",
+]
+
 CHANNEL_PREFIX_RE = re.compile(r"^ch\d+__")
 
 
@@ -119,9 +131,16 @@ def parse_channel_ref(value):
     return int(orig_channel), suffix
 
 
+# Spellings of "not set" in a hand-written manifest/channel_map cell. Mirrors
+# validateInputs.nf's BLANKISH/SENTINEL, which is what the Nextflow-side checks already
+# accept, minus "false" - a channel deliberately named "false" is far-fetched, but
+# silently reading it as "unset" is worse than the inconsistency.
+UNSET_VALUES = {"", "none", "na", "n/a", "nan", "null"}
+
+
 def is_unset(value):
-    """True for a manifest cell meaning 'not set' - blank, NaN, or the 'none' sentinel."""
-    return value is None or pd.isna(value) or str(value).strip().lower() in {"", "none", "nan", "na"}
+    """True for a manifest cell meaning 'not set' - blank, NaN, or an UNSET_VALUES sentinel."""
+    return value is None or pd.isna(value) or str(value).strip().lower() in UNSET_VALUES
 
 
 def norm_key(value, key_col):
@@ -266,6 +285,11 @@ def load_channel_map(path):
                 "Rename the column and replace each plate name with its cycle number."
             )
         raise ValueError(f"channel_map is missing required columns: {missing}")
+
+    # Normalize the name-like columns up front so the written map carries NAs rather
+    # than the "none" sentinel - prefix_feature does the same for FEATURE_COLS.
+    for col in [c for c in NAME_COLS if c in channel_map.columns]:
+        channel_map[col] = [pd.NA if is_unset(v) else str(v).strip() for v in channel_map[col]]
 
     if "measure_in" not in channel_map.columns:
         channel_map["measure_in"] = "cell"
