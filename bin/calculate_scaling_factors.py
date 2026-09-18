@@ -57,6 +57,10 @@ def _to_bool(val):
 def load_channel_map(path):
     """Load the channel map TSV and drop any ref_plate/plate columns.
 
+    Expects update_channel_map's output, where `channel` is already a final
+    index and the *_feature columns are already qualified with it
+    (ch<N>__<stat>) - they are used here as literal column names.
+
     The channel map describes one reference plate/cycle's channel layout
     (effectively channel_indices.tsv), extended with the dynamic_range_feature/
     plate_offset_feature/sigmoid_lower_feature/sigmoid_upper_feature/

@@ -11,7 +11,8 @@ inclusive/exclusive ordering - see
 tglow-core's ProcessedImageProvider.build_channel_index) and produces:
 
 - updated_channel_map.tsv: the same channel_map, with `channel` replaced by
-  the resolved final 0-indexed id - what calculate_scaling_factors.py and
+  the resolved final 0-indexed id and each *_feature column qualified with
+  that channel (`max` -> `ch4__max`) - what calculate_scaling_factors.py and
   build_dynamic_range_channel_map already expect.
 - intensity_mask.txt: a ready-to-use `--intensity-mask` value for
   measure_intensity_features_with_debris.py, covering every final channel
@@ -28,6 +29,13 @@ column says which imaging cycle each row's channel number belongs to - 1 is
 the reference cycle, 2 the first merged query cycle, and so on, matching
 channel_indices.tsv's own `cycle` column. An optional `measure_in` column
 (`cell` or `nucleus`, default `cell`) drives --intensity-mask.
+
+The four *_feature columns name just the measured statistic (`max`,
+`background_mean`, ...). Since measure_intensity writes its measurements as
+ch<final>__<stat> columns, and the final index isn't knowable up front, each
+value is prefixed with its own row's resolved channel here. Writing a value
+out in full (`ch0__background_mean`) opts out, which is how a row points at
+another channel's feature on purpose - see prefix_feature.
 
 Keying the channel_map by cycle rather than by plate is what lets one map cover
 a whole run: with several independent reference-plate groups (e.g. one per
@@ -53,6 +61,7 @@ caught here rather than silently mis-assigning a channel.
 
 import argparse
 import logging
+import re
 
 import pandas as pd
 
@@ -73,6 +82,17 @@ REQUIRED_CHANNEL_MAP_COLS = [
 
 NO_REGISTRATION_MANIFEST = "NO_REGISTRATION_MANIFEST"
 NO_CHANNEL_MAP = "NO_CHANNEL_MAP"
+
+# Columns naming a measured intensity feature, qualified with the row's own resolved
+# channel by prefix_feature below.
+FEATURE_COLS = [
+    "dynamic_range_feature",
+    "plate_offset_feature",
+    "sigmoid_lower_feature",
+    "sigmoid_upper_feature",
+]
+
+CHANNEL_PREFIX_RE = re.compile(r"^ch\d+__")
 
 
 def parse_channel_ref(value):
@@ -95,6 +115,11 @@ def parse_channel_ref(value):
         raise ValueError(f"Invalid channel spec '{value}'. Expected 'N', 'N:in', or 'N:ex'.")
 
     return int(orig_channel), suffix
+
+
+def is_unset(value):
+    """True for a manifest cell meaning 'not set' - blank, NaN, or the 'none' sentinel."""
+    return value is None or pd.isna(value) or str(value).strip().lower() in {"", "none", "nan", "na"}
 
 
 def norm_key(value, key_col):
@@ -187,6 +212,38 @@ def resolve_final_channel(key_value, orig_channel, suffix, base_lookup, mask_loo
     return mask_lookup[mask_key]
 
 
+def prefix_feature(value, final_channel):
+    """Qualify a bare feature stat with the row's own resolved channel: 'max' -> 'ch4__max'.
+
+    measure_intensity writes its per-channel measurements as ch<final>__<stat>
+    columns, so the channel_map only has to name the stat - the channel is
+    whatever that row already resolved to, which the user can't know up front
+    (cycle 2's channel 1 might be final channel 4).
+
+    A value that is already qualified (matches ch<N>__) is left alone. That
+    keeps this idempotent, and still lets a row deliberately point at a
+    *different* channel's feature - e.g. giving a mask-derived channel the
+    unmasked channel's background, which resolve_image_feature in
+    calculate_scaling_factors.py explicitly supports.
+    """
+    if pd.isna(value):
+        return value
+
+    text = str(value).strip()
+    if not text or CHANNEL_PREFIX_RE.match(text):
+        return value
+
+    return f"ch{final_channel}__{text}"
+
+
+def apply_feature_prefixes(updated, final_channels):
+    """Qualify every FEATURE_COLS value in place with its row's resolved channel."""
+    for col in [c for c in FEATURE_COLS if c in updated.columns]:
+        updated[col] = [prefix_feature(v, ch) for v, ch in zip(updated[col], final_channels)]
+
+    return updated
+
+
 def load_channel_map(path):
     channel_map = pd.read_csv(path, sep="\t", dtype={"cycle": str, "channel": str})
 
@@ -229,6 +286,7 @@ def resolve_channel_map(channel_map, base_lookup, mask_lookup):
 
     updated = channel_map.drop(columns=["cycle", "measure_in"]).copy()
     updated["channel"] = final_channels
+    updated = apply_feature_prefixes(updated, final_channels)
 
     measure_in_by_channel = dict(zip(final_channels, channel_map["measure_in"]))
     return updated, measure_in_by_channel
@@ -243,6 +301,10 @@ def build_intensity_mask(channel_indices, measure_in_by_channel):
 def resolve_nucl_channels(manifest_path, manifest_registration_path, plate_lookup):
     """Resolve --ref-nucl-channel/--qry-nucl-channel final ids.
 
+    measure_intensity requires a valid channel for both, so this always returns
+    a usable pair rather than refusing - it runs on every pipeline
+    configuration, registration or not.
+
     With a registration manifest: resolves EVERY row (one per independent
     reference-plate group) using that row's OWN reference_channel/
     query_channels - the channel actually used to align the two cycles, and
@@ -255,33 +317,58 @@ def resolve_nucl_channels(manifest_path, manifest_registration_path, plate_looku
     ever gets one global pair for the whole run - errors clearly, naming the
     groups, if they disagree.
 
-    Without one: both resolve from the single manifest plate's
-    cp_nucl_channel (a self-correlation, since there's no second cycle to
-    register against, and no registration row to read a channel from) -
-    errors if the manifest has more than one plate, or that plate's
-    cp_nucl_channel is "none".
+    Without one: there is no second cycle to register against, so the pair is
+    a self-correlation whatever it points at. Every plate that names a
+    cp_nucl_channel is resolved (plates with "none", and plates missing from
+    channel_indices, are skipped), they must agree for the same one-global-pair
+    reason as above, and a run where no plate names one falls back to channel 0
+    with a warning. Any number of plates is fine - without registration each is
+    its own single-cycle group, so there's nothing to disambiguate.
     """
     if manifest_registration_path is None:
         manifest = pd.read_csv(manifest_path, sep="\t", dtype=str)
-        plates = manifest["plate"].unique()
-        if len(plates) != 1:
+
+        resolved_by_plate = {}
+        for _, row in manifest.iterrows():
+            plate = row["plate"]
+            value = row["cp_nucl_channel"]
+
+            # cp_nucl_channel=none is normal (Cellpose without a nucleus channel), so
+            # skip the plate rather than failing the whole step - only a run where no
+            # plate at all names one falls through to the default below.
+            if is_unset(value):
+                continue
+
+            # A plate can be absent from channel_indices (e.g. every well filtered out),
+            # which is not a reason to stop measure_intensity from running.
+            if (norm_key(plate, "plate"), int(value)) not in plate_lookup:
+                log.warning(
+                    f"Plate '{plate}' has no channel_indices entry for cp_nucl_channel {value} - "
+                    f"ignoring it when resolving --ref-nucl-channel/--qry-nucl-channel"
+                )
+                continue
+
+            resolved_by_plate[plate] = resolve_final_channel(plate, int(value), None, plate_lookup, {}, key_col="plate")
+
+        distinct = set(resolved_by_plate.values())
+        if len(distinct) > 1:
             raise ValueError(
-                f"No registration manifest was given, but the manifest lists {len(plates)} plates "
-                f"({sorted(plates)}) - without registration there's no way to tell measure_intensity "
-                f"which single plate's images it's measuring. Provide a registration manifest, or a "
-                f"manifest with exactly one plate."
+                f"Plates resolve to different nucleus channel final indices: {resolved_by_plate} - "
+                f"measure_intensity only supports one global --ref-nucl-channel/--qry-nucl-channel "
+                f"pair for the whole run, which requires every plate to share the same channel layout."
             )
 
-        plate = plates[0]
-        value = manifest.iloc[0]["cp_nucl_channel"]
-        if value is None or str(value).strip().lower() == "none":
-            raise ValueError(
-                f"Plate '{plate}' has cp_nucl_channel=none in the manifest - a nucleus channel is "
-                f"required to resolve --ref-nucl-channel/--qry-nucl-channel when there's no "
-                f"registration manifest to read a reference_channel from instead."
+        if not distinct:
+            log.warning(
+                "No plate in the manifest names a cp_nucl_channel, and there is no registration "
+                "manifest to read a reference_channel from - defaulting --ref-nucl-channel/"
+                "--qry-nucl-channel to channel 0. Without registration this is a self-correlation "
+                "either way, so the registration_corr column is a constant that "
+                "filter_registration_correlation keeps regardless."
             )
+            return 0, 0
 
-        final = resolve_final_channel(plate, int(value), None, plate_lookup, {}, key_col="plate")
+        final = distinct.pop()
         return final, final
 
     manifest_registration = pd.read_csv(manifest_registration_path, sep="\t", dtype=str)

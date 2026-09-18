@@ -55,6 +55,14 @@ has its own cycle 1 and cycle 2, so they all resolve the same way, and
 each merged plate. `update_channel_map` errors if the groups turn out not to
 share a channel layout.
 
+The four `*_feature` columns name just the measured statistic - `max`,
+`background_mean` and so on. `measure_intensity` writes its measurements as
+`ch<final>__<stat>` columns, and the final index isn't knowable when you write
+the map, so `update_channel_map` prefixes each value with its own row's
+resolved channel: `max` on cycle 2's channel 1 becomes `ch4__max`. Writing a
+value out in full (`ch0__background_mean`) opts out, which is how a row points
+at a *different* channel's feature on purpose.
+
 `0:in`/`0:ex`
 reference the inclusive/exclusive channels demultiplexed from masking
 channel 0. Only channels that actually need scaling/a non-default mask need
@@ -73,11 +81,11 @@ Resolving this channel_map against the setup above produces:
 
 ```
 channel  name              dynamic_range_feature  sigmoid_from_channel  (was: cycle  channel)
-1        GFP               max                                          (cycle 1, channel 1)
-0        DAPI              max                                          (cycle 1, channel 0)
-6        DAPI_nuclear      max                    DAPI                  (cycle 1, channel 0:in)
-7        DAPI_cytoplasmic  max                    DAPI                  (cycle 1, channel 0:ex)
-4        GFP_cycle2        max                                          (cycle 2, channel 1)
+1        GFP               ch1__max                                     (cycle 1, channel 1)
+0        DAPI              ch0__max                                     (cycle 1, channel 0)
+6        DAPI_nuclear      ch6__max               DAPI                  (cycle 1, channel 0:in)
+7        DAPI_cytoplasmic  ch7__max               DAPI                  (cycle 1, channel 0:ex)
+4        GFP_cycle2        ch4__max                                     (cycle 2, channel 1)
 ```
 
 and an `--intensity-mask` of `0:cell,1:cell,2:cell,3:cell,4:cell,5:cell,6:nucleus,7:cell`

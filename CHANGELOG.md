@@ -31,6 +31,8 @@ SCALING ONLY WORKS WITH 2 CYCLES ATM
 - Changed how PSFs are specified in the manifest, now in `<channel>=<path>` format; dropped `dc_channels` as it is no longer needed
 - Dropped `channels` column in manifest, it wasn't used
 - Several configurations have been renamed, please see the parameters header below.
+- `sc_channel_map`'s four `*_feature` columns now name just the measured statistic (`max`, `background_mean`, ...) instead of the full output column name. `update_channel_map` prefixes each with that row's resolved channel, so cycle 2 channel 1's `max` becomes `ch4__max` - the final index isn't knowable when writing the map. Writing a value out in full (`ch0__background_mean`) still works and opts out, which is how a row points at another channel's feature deliberately.
+- `update_channel_map` no longer requires a registration manifest to resolve `--ref-nucl-channel`/`--qry-nucl-channel`. Without one it resolves every plate that names a `cp_nucl_channel` (skipping `none`, and plates absent from `channel_indices.tsv`), requires them to agree, and falls back to channel 0 with a warning if no plate names one. Previously a run with no registration manifest failed unless the manifest had exactly one plate whose `cp_nucl_channel` was set.
 - Added an optional `sigmoid_from_channel` column to `sc_channel_map`, naming another row (by its `name`) whose fitted sigmoid that channel should reuse instead of fitting its own. Intended for the `:in`/`:ex` mask inclusive/exclusive channels, where masking zeroes the background so `sigmoid_lower_feature` has nothing meaningful to measure. Only the sigmoid is copied - the channel is still scaled to its own measured dynamic range.
 
 
