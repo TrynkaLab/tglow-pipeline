@@ -73,7 +73,7 @@ prefix="$(timestamp_folder_name)"
 mkdir -p logs/${prefix}
     
 # Source your nextflow installation here
-module load HGI/common/nextflow/26.04.6
+module load HGI/common/nextflow/26.04
  
 export HTTP_PROXY='http://wwwcache.sanger.ac.uk:3128'
 export HTTPS_PROXY='http://wwwcache.sanger.ac.uk:3128'
