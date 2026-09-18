@@ -1,6 +1,6 @@
 #!/usr/bin/env nextflow
 
-// Resolve a channel_map's plate/original-channel numbering (see the manifest's own
+// Resolve a channel_map's cycle/original-channel numbering (see the manifest's own
 // convention) into the final, cycle-merged channel indices calculate_scaling_factors
 // and measure_intensity actually need - see update_channel_map.py.
 process update_channel_map {
@@ -9,6 +9,8 @@ process update_channel_map {
     conda params.rn_conda_env
     container params.rn_container
 
+    publishDir "$params.rn_publish_dir/rr__scaling/config"
+    
     input:
         path channel_map
         // One channel_indices.tsv per independent reference-plate group - all
@@ -21,6 +23,7 @@ process update_channel_map {
         path "updated_channel_map.tsv", emit: updated_channel_map
         path "intensity_mask.txt", emit: intensity_mask
         path "measure_intensity_extra_args.txt", emit: extra_args
+        path channel_map, emit: channel_map_out
     script:
         """
         update_channel_map.py \

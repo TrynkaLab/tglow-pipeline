@@ -1,4 +1,4 @@
-include { validateManifestContent; validateBlacklistContent; validateRegistrationManifestContent; validateControlListContent; validateChannelMapControlPopulations; formatValidationErrors } from './validateInputs.nf'
+include { validateManifestContent; validateBlacklistContent; validateRegistrationManifestContent; validateControlListContent; validateChannelMapContent; validateChannelMapControlPopulations; formatValidationErrors } from './validateInputs.nf'
 include { asBoolean } from './utils.nf'
 
 // Sanity check the run parameters, erroring out early on invalid combinations
@@ -130,6 +130,11 @@ def checkParamsScaling(params) {
     if (params.sc_channel_map != null) {
         if (!file(params.sc_channel_map).exists()) {
             error("Specified channel map file does not exist or is not readable")
+        }
+
+        def channelMapErrors = validateChannelMapContent(params.sc_channel_map)
+        if (channelMapErrors) {
+            error(formatValidationErrors("sc_channel_map", channelMapErrors))
         }
     }
 

@@ -37,6 +37,11 @@ REQUIRED_CHANNEL_MAP_COLS = [
 # Optional channel_map columns; missing entirely or blank per-row both default to False.
 TRUE_VALUES = {"true", "t", "1", "yes", "y"}
 
+# Columns copied wholesale by sigmoid_from_channel - the fitted curve plus the
+# quantiles it was fit from, so the QC report can still draw it (tab_scaling
+# needs sigmoid_x2 to set the curve's x-range).
+SIGMOID_COPY_COLS = ["sigmoid_bias", "sigmoid_slope", "sigmoid_tol", "sigmoid_x1", "sigmoid_x2"]
+
 
 def _to_bool(val):
     """Best-effort coercion of a channel_map cell to bool, defaulting missing/NaN to False."""
@@ -56,9 +61,9 @@ def load_channel_map(path):
     (effectively channel_indices.tsv), extended with the dynamic_range_feature/
     plate_offset_feature/sigmoid_lower_feature/sigmoid_upper_feature/
     control_population columns. It gets broadcast onto every real plate found
-    in the data by build_scaling_index, so any ref_plate/plate columns it
-    carries in from channel_indices.tsv are dropped here (R:
-    channel.map.orig[,-c(1,2)]).
+    in the data by build_scaling_index, so any ref_plate/plate/cycle columns it
+    carries in from channel_indices.tsv (or from an unresolved channel_map) are
+    dropped here (R: channel.map.orig[,-c(1,2)]).
 
     Three optional per-channel boolean columns are also recognized (missing
     entirely, or blank per row, both default to False):
@@ -73,6 +78,10 @@ def load_channel_map(path):
       channel (forced to 1 for every plate) -- the channel is still scaled to
       its measured dynamic range, just without cross-plate relative
       adjustment. plate_feature_mean/plate_ncells are still computed/reported.
+
+    One further optional column, sigmoid_from_channel, names another
+    channel_map row (by its `name`) whose fitted sigmoid this channel should
+    borrow -- see apply_sigmoid_from_channel.
     """
     channel_map = pd.read_csv(path, sep="\t")
 
@@ -80,7 +89,7 @@ def load_channel_map(path):
     if missing:
         raise ValueError(f"channel_map is missing required columns: {missing}")
 
-    channel_map = channel_map.drop(columns=["ref_plate", "plate"], errors="ignore")
+    channel_map = channel_map.drop(columns=["ref_plate", "plate", "cycle"], errors="ignore")
     return channel_map
 
 
@@ -473,6 +482,91 @@ def compute_sigmoid_params(scaling_index, channel_map, image_df, controls, plate
     return scaling_index
 
 
+def _sigmoid_source_name(ch_row):
+    """A channel_map row's sigmoid_from_channel as a stripped name, or None when blank/absent."""
+    val = ch_row.get("sigmoid_from_channel")
+    if pd.isna(val):
+        return None
+    return str(val).strip() or None
+
+
+def apply_sigmoid_from_channel(scaling_index, channel_map, skip_sigmoid=False):
+    """Copy another channel's fitted sigmoid onto every channel setting sigmoid_from_channel.
+
+    sigmoid_from_channel names another channel_map row by its `name` column.
+    That row's sigmoid is copied per plate, so each plate keeps its own curve.
+
+    This exists for mask-derived channels (the `N:in`/`N:ex` rows split out of a
+    masking channel - see update_channel_map): everything outside the mask is
+    zeroed, so their background is essentially zero and sigmoid_lower_feature
+    has nothing meaningful to measure. Borrowing the source channel's curve
+    gives them a sensible soft threshold instead of a fit on an empty background.
+
+    Only the sigmoid is borrowed (SIGMOID_COPY_COLS) - scale_factor,
+    plate_offset, base_scale and the max_scale_* columns are untouched, so the
+    channel is still scaled to its own measured dynamic range.
+
+    A row may also set sigmoid_lower_feature/sigmoid_upper_feature; that fit
+    runs first and is then overwritten, i.e. sigmoid_from_channel wins.
+    Chaining (pointing at a channel that itself borrows) is rejected - point
+    every borrower at the original.
+    """
+    if skip_sigmoid or "sigmoid_from_channel" not in channel_map.columns:
+        return scaling_index
+
+    # compute_sigmoid_params only creates sigmoid_tol/x1/x2 implicitly, inside its
+    # per-plate loop, so they are absent entirely when nothing was fitted.
+    for col in SIGMOID_COPY_COLS:
+        scaling_index[col] = scaling_index.get(col, np.nan)
+
+    channels_by_name = channel_map.groupby("name")["channel"].apply(list)
+    sources_by_name = {row["name"]: _sigmoid_source_name(row) for _, row in channel_map.iterrows()}
+
+    for _, ch_row in channel_map.iterrows():
+        source_name = _sigmoid_source_name(ch_row)
+        if source_name is None:
+            continue
+
+        channel = ch_row["channel"]
+
+        if _to_bool(ch_row.get("skip_sigmoid")):
+            raise ValueError(f"channel {channel} sets both sigmoid_from_channel='{source_name}' and skip_sigmoid=true")
+        if source_name == ch_row["name"]:
+            raise ValueError(f"channel {channel} sigmoid_from_channel='{source_name}' references itself")
+        if source_name not in channels_by_name.index:
+            raise ValueError(
+                f"channel {channel} sigmoid_from_channel='{source_name}' is not a channel_map name "
+                f"(available: {sorted(channels_by_name.index)})"
+            )
+        if len(channels_by_name[source_name]) > 1:
+            raise ValueError(
+                f"channel {channel} sigmoid_from_channel='{source_name}' is ambiguous: "
+                f"{len(channels_by_name[source_name])} channel_map rows share that name"
+            )
+        if sources_by_name.get(source_name) is not None:
+            raise ValueError(
+                f"channel {channel} sigmoid_from_channel='{source_name}' points at a channel that itself "
+                f"borrows a sigmoid - chaining is not supported, reference the original channel instead"
+            )
+
+        source_channel = channels_by_name[source_name][0]
+        copied = 0
+
+        for plate in scaling_index.loc[scaling_index["channel"] == channel, "ref_plate"].unique():
+            source_key = f"{plate}-{source_channel}"
+            if source_key not in scaling_index.index:
+                continue
+            scaling_index.loc[f"{plate}-{channel}", SIGMOID_COPY_COLS] = scaling_index.loc[source_key, SIGMOID_COPY_COLS].to_numpy()
+            copied += int(pd.notna(scaling_index.loc[source_key, "sigmoid_slope"]))
+
+        if copied:
+            log.info(f"channel {channel}: using channel {source_channel} ('{source_name}') sigmoid on {copied} plate(s)")
+        else:
+            log.warning(f"channel {channel}: sigmoid_from_channel='{source_name}' has no fitted sigmoid on any plate, nothing to copy")
+
+    return scaling_index
+
+
 def fill_missing_sigmoid(scaling_index):
     """Hotfix: fill missing sigmoid slope/bias with the channel's mean (R lines 294-307)."""
     missing_mask = scaling_index["sigmoid_slope"].isna()
@@ -586,6 +680,12 @@ def main():
 
     scaling_index = compute_sigmoid_params(scaling_index, channel_map, image_df, controls, args.plate_col, args.sigmoid_tol, args.uint_max,
                                             args.skip_sigmoid, args.debris_min_ratio, args.debris_max_pct, args.skip_debris_removal)
+
+    # Before fill_missing_sigmoid, so a borrowing channel inherits its source's exact
+    # per-plate NaN pattern and the mean-fill hotfix below then treats the two identically
+    # (same channel mean), rather than warning about a channel that was never fitted.
+    scaling_index = apply_sigmoid_from_channel(scaling_index, channel_map, args.skip_sigmoid)
+
     scaling_index = fill_missing_sigmoid(scaling_index)
     scaling_index = compute_channel_medians(scaling_index)
 

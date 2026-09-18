@@ -1,7 +1,7 @@
 #!/usr/bin/env nextflow
 
 // Content validation for the user-supplied TSV input files (main manifest,
-// blacklist, registration manifest, control list). lib/checks.nf only checks
+// blacklist, registration manifest, control list, channel map). lib/checks.nf only checks
 // existence - this file checks headers and per-row value shape, so a
 // malformed file fails fast with one aggregated error instead of silently
 // falling through to a "none" sentinel deep in a downstream script.
@@ -220,14 +220,119 @@ def validateControlListContent(String path) {
 }
 
 
+// Channel map (sc_channel_map) - header, per-row value shape, and two whole-file
+// invariants that only make sense across rows:
+// - cycle numbering must start at 1 and run consecutively. Rows are keyed by
+//   imaging cycle (1 = the reference cycle, 2 = the first merged query cycle,
+//   ...) and resolved against channel_indices.tsv's own cycle column, so a gap
+//   almost always means a mistyped cycle rather than a real one.
+// - name must be unique, since sigmoid_from_channel references another row by
+//   name and a duplicate makes that reference ambiguous.
+// The feature columns are deliberately not checked here - whether e.g.
+// ch2__background_mean exists depends on what measure_intensity produced, which
+// doesn't exist yet this early.
+def validateChannelMapContent(String path) {
+    def CHANNEL_MAP_COLUMNS = ["cycle", "channel", "name", "dynamic_range_feature",
+                               "plate_offset_feature", "sigmoid_lower_feature",
+                               "sigmoid_upper_feature", "control_population"] as Set
+    // An original per-plate channel number, optionally ':in'/':ex' for a mask channel
+    def CHANNEL_REF_RE = ~/^[0-9]+(:(in|ex))?$/
+
+    def errors = []
+    def lines = new File(path).readLines()
+    if (lines.isEmpty()) {
+        return ["file is empty"]
+    }
+
+    def header = lines[0].split('\t', -1)*.trim()
+    def missing = CHANNEL_MAP_COLUMNS - (header as Set)
+    if (missing) {
+        // Extra columns are legitimate here (measure_in, skip_scaling, skip_sigmoid,
+        // skip_plate_offsets, sigmoid_from_channel), so only missing ones are an error.
+        if (missing.contains("cycle") && header.contains("plate")) {
+            return ["header has a 'plate' column but no 'cycle' column - channel_map rows are keyed by " +
+                    "imaging cycle (1 = the reference cycle, 2 = the first merged query cycle, ...) rather " +
+                    "than by plate name, so one map covers every reference-plate group in a run. Rename the " +
+                    "column and replace each plate name with its cycle number"]
+        }
+        return ["header is missing required column(s): ${missing}".toString()]
+    }
+
+    def colIndex = header.withIndex().collectEntries { name, i -> [(name): i] }
+
+    def cycles = [] as Set
+    def names = []
+
+    lines.drop(1).eachWithIndex { line, i ->
+        if (line.trim().isEmpty()) return
+        def fields = line.split('\t', -1)*.trim()
+        def rowNum = i + 1
+
+        // Only an over-long row is a real structural error: editors routinely strip the
+        // trailing tabs off a row whose last columns are blank, and pandas reads such a
+        // row as trailing blanks, so pad to match rather than rejecting it.
+        if (fields.size() > header.size()) {
+            errors << "row ${rowNum}: expected at most ${header.size()} tab-separated columns, got ${fields.size()}".toString()
+            return
+        }
+        fields = fields + [""] * (header.size() - fields.size())
+
+        def cycle = fields[colIndex.cycle]
+        def channel = fields[colIndex.channel]
+        def name = fields[colIndex.name]
+        def context = isBlankish(cycle) ? "row ${rowNum}" : "row ${rowNum} (cycle=${cycle}, channel=${channel})"
+
+        def rowErrors = []
+        rowErrors << checkRequired(cycle, SINGLE_INT_RE(), "cycle", "a single integer (1 = the reference cycle)")
+        rowErrors << checkRequired(channel, CHANNEL_REF_RE, "channel", "an integer, optionally suffixed ':in'/':ex' (e.g. 0, 0:in)")
+        rowErrors << checkRequired(name, null, "name", "a channel label")
+
+        // Collected for the whole-file checks below, but only from rows that
+        // parsed - a blank/non-numeric cycle is already reported above.
+        if (cycle ==~ SINGLE_INT_RE()) {
+            def cycleNum = cycle as Integer
+            if (cycleNum < 1) {
+                rowErrors << "cycle '${cycle}' is invalid - cycle numbering starts at 1 (the reference cycle)".toString()
+            } else {
+                cycles << cycleNum
+            }
+        }
+        if (!isBlankish(name)) names << name
+
+        rowErrors.findAll { it != null }.each { errors << "${context}: ${it}" }
+    }
+
+    def rowErrorCount = errors.size()
+
+    def duplicateNames = names.findAll { names.count(it) > 1 }.unique().sort()
+    if (duplicateNames) {
+        errors << ("name must be unique across all channels, but ${duplicateNames} appear(s) on more than one row - " +
+                   "sigmoid_from_channel references a channel by name, so a duplicate is ambiguous").toString()
+    }
+
+    if (cycles) {
+        def maxCycle = cycles.max()
+        def missingCycles = (1..maxCycle).findAll { !cycles.contains(it) }
+        if (missingCycles) {
+            errors << ("cycle numbering must be consecutive starting at 1, but cycle(s) ${missingCycles} have no rows " +
+                       "(highest cycle present is ${maxCycle})").toString()
+        }
+    } else if (rowErrorCount == 0) {
+        errors << "no channel rows found - at least cycle 1 (the reference cycle) must be present"
+    }
+
+    return errors
+}
+
+
 // Channel map (sc_channel_map) x control list (sc_control_list) cross-check - a
 // misspelled or non-matching control_population would otherwise only surface as a
 // silent plate_offset=1.0 fallback deep inside calculate_scaling_factors, well after
 // the run has already spent time measuring intensities. control_population is a regex
-// (fullmatch against control_type, e.g. "pos_control|neg_control" to pool two types) -
-// exact validation of the rest of channel_map's columns is left to update_channel_map.py/
-// calculate_scaling_factors.py, since channel/plate can only be resolved against
-// channel_indices.tsv, which doesn't exist yet this early.
+// (fullmatch against control_type, e.g. "pos_control|neg_control" to pool two types).
+// Kept separate from validateChannelMapContent because it needs both files - see the
+// call site in checks.nf. Resolving channel/cycle to actual final indices is still
+// left to update_channel_map.py, which needs channel_indices.tsv to exist first.
 def validateChannelMapControlPopulations(String channelMapPath, String controlListPath) {
     def cmLines = new File(channelMapPath).readLines()
     if (cmLines.isEmpty()) {
@@ -240,7 +345,7 @@ def validateChannelMapControlPopulations(String channelMapPath, String controlLi
         return ["channel_map header is missing required column(s): ${missingCols}".toString()]
     }
     def cmColIndex = cmHeader.withIndex().collectEntries { name, i -> [(name): i] }
-    def hasPlateCol = cmColIndex.containsKey("plate")
+    def hasCycleCol = cmColIndex.containsKey("cycle")
 
     def clLines = new File(controlListPath).readLines()
     if (clLines.isEmpty()) {
@@ -267,8 +372,8 @@ def validateChannelMapControlPopulations(String channelMapPath, String controlLi
         def rowNum = i + 1
         def controlPopulation = fields[cmColIndex.control_population]
         def channel = fields[cmColIndex.channel]
-        def plate = hasPlateCol ? fields[cmColIndex.plate] : null
-        def context = plate ? "row ${rowNum} (plate=${plate}, channel=${channel})" : "row ${rowNum} (channel=${channel})"
+        def cycle = hasCycleCol ? fields[cmColIndex.cycle] : null
+        def context = cycle ? "row ${rowNum} (cycle=${cycle}, channel=${channel})" : "row ${rowNum} (channel=${channel})"
 
         // Blank = no restriction (every control well counts) - nothing to validate
         if (isBlankish(controlPopulation)) return

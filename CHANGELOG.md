@@ -16,6 +16,8 @@ SCALING ONLY WORKS WITH 2 CYCLES ATM
 
 ### Breaking changes
 - Channel numbering is now 0-indexed everywhere, replacing a previous mix of conventions (1-indexed manifests/`channel_map`/`ch<N>__` output columns vs. 0-indexed internal state). Affected: the main manifest's `ff_channels`/`cp_nucl_channel`/`cp_cell_channel`/`dc_psfs`/`mask_channels` columns, the registration manifest's `reference_channel`/`query_channels`, `sc_channel_map`'s `channel` column, the `ff_channels` override param, and every `ch<N>__stat` output column (object_features/image_features parquet, QC report labels/columns). Existing manifests/channel_maps must be updated (subtract 1 from every channel value) before re-running against this version.
+- `sc_channel_map`'s `plate` column is now `cycle`, holding an imaging cycle number (`1` = the reference cycle, `2` = the first merged query cycle, ...) instead of a manifest plate name. One channel map now covers every reference-plate group in a run, since each group has its own cycle 1/2/...; previously you had to write the rows for one arbitrary group and rely on the others matching. `update_channel_map` now checks the groups genuinely share a channel layout rather than assuming it. Existing channel maps must rename the column and replace each plate name with its cycle number.
+
 
 ### Installation & dependencies
 - Eased install process, added enviroment.yml, now support a single enviroment
@@ -29,6 +31,7 @@ SCALING ONLY WORKS WITH 2 CYCLES ATM
 - Changed how PSFs are specified in the manifest, now in `<channel>=<path>` format; dropped `dc_channels` as it is no longer needed
 - Dropped `channels` column in manifest, it wasn't used
 - Several configurations have been renamed, please see the parameters header below.
+- Added an optional `sigmoid_from_channel` column to `sc_channel_map`, naming another row (by its `name`) whose fitted sigmoid that channel should reuse instead of fitting its own. Intended for the `:in`/`:ex` mask inclusive/exclusive channels, where masking zeroes the background so `sigmoid_lower_feature` has nothing meaningful to measure. Only the sigmoid is copied - the channel is still scaled to its own measured dynamic range.
 
 
 ## Bugfixes

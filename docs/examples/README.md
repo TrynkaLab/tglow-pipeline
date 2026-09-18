@@ -40,24 +40,44 @@ Merges `P2` onto `P1` as cycle 2, aligning on each plate's channel 0 (`DAPI`/`DA
 Drives both `calculate_scaling_factors` (`dynamic_range_feature`/
 `plate_offset_feature`/`sigmoid_lower_feature`/`sigmoid_upper_feature`/
 `control_population`) and `measure_intensity`'s `--intensity-mask`
-(`measure_in`). `channel` is
-expressed the same way the manifest does - plate + original channel number -
-not the final merged index; `update_channel_map` (see
-`gamma/processes/scaling.nf`) resolves that against `finalize`'s own
-`channel_indices.tsv` before either downstream step runs. `0:in`/`0:ex`
+(`measure_in`). `channel` is the original, per-plate channel number the
+manifest uses - not the final merged index - and `cycle` says which imaging
+cycle it belongs to: `1` is the reference cycle, `2` the first merged query
+cycle, and so on. `update_channel_map` (see `gamma/processes/scaling.nf`)
+resolves the pair against `finalize`'s own `channel_indices.tsv` before either
+downstream step runs.
+
+Keying by cycle rather than by plate is what lets one map cover a whole run.
+A run with three independent reference-plate groups (say `P1-c1`+`P1-c2`,
+`P2-c1`+`P2-c2`, `P3-c1`+`P3-c2`) still needs only the rows below: every group
+has its own cycle 1 and cycle 2, so they all resolve the same way, and
+`calculate_scaling_factors` then fits its own scale factor and sigmoid for
+each merged plate. `update_channel_map` errors if the groups turn out not to
+share a channel layout.
+
+`0:in`/`0:ex`
 reference the inclusive/exclusive channels demultiplexed from masking
 channel 0. Only channels that actually need scaling/a non-default mask need
 a row here - `GFP2`/`RFP2`/`RFP` are left out and simply default to
 `measure_in=cell`, excluded from scaling.
 
+`sigmoid_from_channel` names another row (by its `name`) whose fitted sigmoid
+this channel should borrow, per plate. The mask inclusive/exclusive rows use
+it here: masking zeroes everything outside the mask, so their background is
+essentially zero and `sigmoid_lower_feature` has nothing meaningful to
+measure - both leave the sigmoid features blank and take `DAPI`'s curve
+instead. Only the sigmoid is borrowed; each channel is still scaled to its
+own measured dynamic range. Note this is why `DAPI` itself needs a row.
+
 Resolving this channel_map against the setup above produces:
 
 ```
-channel  name              dynamic_range_feature  ...  (was: plate  channel)
-1        GFP               max                    (P1, channel 1)
-6        DAPI_nuclear       max                    (P1, channel 0:in)
-7        DAPI_cytoplasmic   max                    (P1, channel 0:ex)
-4        GFP_cycle2         max                    (P2, channel 1)
+channel  name              dynamic_range_feature  sigmoid_from_channel  (was: cycle  channel)
+1        GFP               max                                          (cycle 1, channel 1)
+0        DAPI              max                                          (cycle 1, channel 0)
+6        DAPI_nuclear      max                    DAPI                  (cycle 1, channel 0:in)
+7        DAPI_cytoplasmic  max                    DAPI                  (cycle 1, channel 0:ex)
+4        GFP_cycle2        max                                          (cycle 2, channel 1)
 ```
 
 and an `--intensity-mask` of `0:cell,1:cell,2:cell,3:cell,4:cell,5:cell,6:nucleus,7:cell`

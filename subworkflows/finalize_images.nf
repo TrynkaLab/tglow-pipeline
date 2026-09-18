@@ -131,7 +131,7 @@ workflow finalize_images {
                             finalize_fp.plate)
         }
 
-        // Resolve the (optional) channel_map's plate/original-channel numbering into
+        // Resolve the (optional) channel_map's cycle/original-channel numbering into
         // final indices before measuring - measure_intensity needs --intensity-mask/
         // --ref-nucl-channel/--qry-nucl-channel either way, so this runs unconditionally,
         // not just when sc_channel_map is actually set (update_channel_map.py defaults

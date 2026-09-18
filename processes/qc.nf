@@ -12,6 +12,7 @@ process qc_decon_samples {
     container params.rn_container
 
     scratch params.rn_scratch
+    publishDir "$params.rn_publish_dir/rr_qc/samples/decon"
 
     input:
         tuple val(well_id), val(ref_plate), val(qry_plates)
@@ -73,6 +74,8 @@ process qc_select_debris_samples {
     conda params.rn_conda_env
     container params.rn_container
 
+    publishDir "$params.rn_publish_dir/rr_qc/samples/debris"
+
     input:
         path plate_dirs, stageAs: "measurements/*"
         val n_samples
@@ -106,6 +109,8 @@ process qc_debris_samples {
 
     conda params.rn_conda_env
     container params.rn_container
+    
+    publishDir "$params.rn_publish_dir/rr_qc/samples/debris"
 
     input:
         // channel_num, not "channel" - a val() input named "channel" is shadowed by
@@ -152,7 +157,7 @@ process qc_render_report {
     conda params.rn_conda_env
     container params.rn_container
 
-    publishDir "$params.rn_publish_dir/rr__qc", mode: 'copy'
+    publishDir "$params.rn_publish_dir/rr__qc"
 
     input:
         path plate_dirs, stageAs: "measurements/*"

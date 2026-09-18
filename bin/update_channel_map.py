@@ -1,10 +1,10 @@
 #!/usr/bin/env python
 
-"""Resolve a channel_map's plate/original-channel numbering into final indices.
+"""Resolve a channel_map's cycle/original-channel numbering into final indices.
 
 A user-authored channel_map (see calculate_scaling_factors.py) names channels
-the same way the main manifest does - a plate plus an original, per-plate
-channel number - rather than the final, cycle-merged index the finalized
+by imaging cycle plus the original, per-plate channel number the main manifest
+uses - rather than the final, cycle-merged index the finalized
 images actually use. This script resolves that against `finalize`'s own
 channel_indices.tsv (the authoritative record of cycle-merge and mask
 inclusive/exclusive ordering - see
@@ -23,10 +23,17 @@ tglow-core's ProcessedImageProvider.build_channel_index) and produces:
 
 channel_map's `channel` column accepts a plain original channel number (e.g.
 "3"), or that number suffixed with ":in"/":ex" (e.g. "3:in") to reference the
-inclusive/exclusive channel demultiplexed from masking channel 3. A `plate`
-column says which manifest plate each row's channel number belongs to. An
-optional `measure_in` column (`cell` or `nucleus`, default `cell`) drives
---intensity-mask.
+inclusive/exclusive channel demultiplexed from masking channel 3. A `cycle`
+column says which imaging cycle each row's channel number belongs to - 1 is
+the reference cycle, 2 the first merged query cycle, and so on, matching
+channel_indices.tsv's own `cycle` column. An optional `measure_in` column
+(`cell` or `nucleus`, default `cell`) drives --intensity-mask.
+
+Keying the channel_map by cycle rather than by plate is what lets one map cover
+a whole run: with several independent reference-plate groups (e.g. one per
+imaging batch) every group has its own cycle 1, cycle 2, ..., so a single set
+of rows resolves for all of them. build_channel_lookups checks the groups
+actually agree on the resulting final indices rather than assuming it.
 
 Scope: at most one merged query plate PER reference-plate group is supported
 (measure_intensity_features_with_debris.py's CLI only accepts a single
@@ -38,9 +45,10 @@ channel_indices.tsv per group, and every group is required to resolve to the
 *same* (ref, qry) nucleus channel pair, since that pair is only ever passed
 to measure_intensity once for the whole run.
 
-All reference-plate groups in a run are assumed to share the same channel/
-mask layout - the same assumption calculate_scaling_factors.py's channel_map
-already makes (one channel_map is broadcast across every plate).
+All reference-plate groups in a run must share the same channel/mask layout -
+the same requirement calculate_scaling_factors.py's channel_map makes (one
+channel_map is broadcast across every plate). Cycle keying means a mismatch is
+caught here rather than silently mis-assigning a channel.
 """
 
 import argparse
@@ -53,7 +61,7 @@ log = logging.getLogger(__name__)
 log.setLevel(logging.DEBUG)
 
 REQUIRED_CHANNEL_MAP_COLS = [
-    "plate",
+    "cycle",
     "channel",
     "name",
     "dynamic_range_feature",
@@ -89,13 +97,50 @@ def parse_channel_ref(value):
     return int(orig_channel), suffix
 
 
-def build_channel_lookups(channel_indices):
+def norm_key(value, key_col):
+    """Normalize a lookup key so channel_map and channel_indices spellings compare equal.
+
+    Cycle numbers are normalized through int (so "1", 1 and 1.0 all key the
+    same); plate names are left alone beyond stripping, since a plate could
+    legitimately be named something like "01".
+    """
+    text = str(value).strip()
+    if key_col != "cycle":
+        return text
+    try:
+        return str(int(float(text)))
+    except ValueError:
+        raise ValueError(f"cycle must be a whole number (1 = the reference cycle), got '{text}'") from None
+
+
+def _put(lookup, key, value, key_col):
+    """Insert into a lookup, erroring when an existing entry disagrees.
+
+    Keys collide across reference-plate groups when keying by cycle - every
+    group has its own cycle 1, cycle 2, ... - and that is the point: one
+    channel_map is broadcast across every group, so they have to agree on which
+    final channel a given cycle/channel pair means. Plate keys never collide,
+    so this is a no-op for those.
+    """
+    if lookup.setdefault(key, value) != value:
+        ref = f"{key_col} {key[0]} channel {key[1]}" + (f":{key[2]}" if len(key) > 2 else "")
+        raise ValueError(
+            f"channel_indices.tsv files disagree on the final channel for {ref}: "
+            f"{lookup[key]} vs {value}. Every reference-plate group must share the same "
+            f"channel/mask layout for one channel_map to cover the whole run."
+        )
+
+
+def build_channel_lookups(channel_indices, key_col="cycle"):
     """Build (base_lookup, mask_lookup) from a channel_indices.tsv dataframe.
 
-    base_lookup[(plate, orig_channel)] -> final channel id, for genuine cycle
+    key_col is "cycle" for resolving channel_map rows, or "plate" for resolving
+    the manifests' own nucleus channels (which name plates, not cycles).
+
+    base_lookup[(key, orig_channel)] -> final channel id, for genuine cycle
     channels (orig_channel is that channel's raw, per-plate index).
 
-    mask_lookup[(plate, base_final_channel, "in"|"ex")] -> final channel id,
+    mask_lookup[(key, base_final_channel, "in"|"ex")] -> final channel id,
     for the synthetic inclusive/exclusive rows appended after masking. Their
     own `orig_channel` is the base channel's *final* id, not a raw per-plate
     index (see ProcessedImageProvider.build_channel_index) - keyed here off
@@ -103,29 +148,27 @@ def build_channel_lookups(channel_indices):
     """
     is_mask_row = channel_indices["name"].str.contains("mask inclusive|mask exclusive", regex=True)
 
-    base_rows = channel_indices.loc[~is_mask_row]
-    base_lookup = {
-        (row.plate, int(row.orig_channel)): int(row.channel)
-        for row in base_rows.itertuples()
-    }
+    base_lookup = {}
+    for row in channel_indices.loc[~is_mask_row].itertuples():
+        _put(base_lookup, (norm_key(getattr(row, key_col), key_col), int(row.orig_channel)), int(row.channel), key_col)
 
-    mask_rows = channel_indices.loc[is_mask_row]
     mask_lookup = {}
-    for row in mask_rows.itertuples():
+    for row in channel_indices.loc[is_mask_row].itertuples():
         suffix = "in" if "inclusive" in row.name else "ex"
-        mask_lookup[(row.plate, int(row.orig_channel), suffix)] = int(row.channel)
+        _put(mask_lookup, (norm_key(getattr(row, key_col), key_col), int(row.orig_channel), suffix), int(row.channel), key_col)
 
     return base_lookup, mask_lookup
 
 
-def resolve_final_channel(plate, orig_channel, suffix, base_lookup, mask_lookup):
-    """Resolve a (plate, orig_channel[, suffix]) reference to a final channel id."""
-    key = (plate, orig_channel)
+def resolve_final_channel(key_value, orig_channel, suffix, base_lookup, mask_lookup, key_col="cycle"):
+    """Resolve a (cycle-or-plate, orig_channel[, suffix]) reference to a final channel id."""
+    key_value = norm_key(key_value, key_col)
+    key = (key_value, orig_channel)
     if key not in base_lookup:
         raise ValueError(
-            f"channel_map references plate '{plate}' channel {orig_channel}, "
+            f"channel_map references {key_col} '{key_value}' channel {orig_channel}, "
             f"which was not found in channel_indices.tsv. Available channels for "
-            f"'{plate}': {sorted(c for (p, c) in base_lookup if p == plate)}"
+            f"{key_col} '{key_value}': {sorted(c for (k, c) in base_lookup if k == key_value)}"
         )
 
     base_final = base_lookup[key]
@@ -133,10 +176,10 @@ def resolve_final_channel(plate, orig_channel, suffix, base_lookup, mask_lookup)
     if suffix is None:
         return base_final
 
-    mask_key = (plate, base_final, suffix)
+    mask_key = (key_value, base_final, suffix)
     if mask_key not in mask_lookup:
         raise ValueError(
-            f"channel_map references plate '{plate}' channel {orig_channel}:{suffix}, "
+            f"channel_map references {key_col} '{key_value}' channel {orig_channel}:{suffix}, "
             f"but that channel is not configured for masking (no matching "
             f"'mask {'inclusive' if suffix == 'in' else 'exclusive'}' row in channel_indices.tsv)."
         )
@@ -145,10 +188,17 @@ def resolve_final_channel(plate, orig_channel, suffix, base_lookup, mask_lookup)
 
 
 def load_channel_map(path):
-    channel_map = pd.read_csv(path, sep="\t", dtype={"plate": str, "channel": str})
+    channel_map = pd.read_csv(path, sep="\t", dtype={"cycle": str, "channel": str})
 
     missing = [c for c in REQUIRED_CHANNEL_MAP_COLS if c not in channel_map.columns]
     if missing:
+        if "cycle" in missing and "plate" in channel_map.columns:
+            raise ValueError(
+                "channel_map has a 'plate' column but no 'cycle' column - channel_map rows are now "
+                "keyed by imaging cycle (1 = the reference cycle, 2 = the first merged query cycle, ...) "
+                "rather than by plate name, so one map covers every reference-plate group in the run. "
+                "Rename the column and replace each plate name with its cycle number."
+            )
         raise ValueError(f"channel_map is missing required columns: {missing}")
 
     if "measure_in" not in channel_map.columns:
@@ -163,7 +213,7 @@ def load_channel_map(path):
 
 
 def resolve_channel_map(channel_map, base_lookup, mask_lookup):
-    """Resolve every row's (plate, channel) into a final channel id.
+    """Resolve every row's (cycle, channel) into a final channel id.
 
     Returns (updated_channel_map, final_channel_by_row) - the second is used
     separately to build the --intensity-mask string.
@@ -171,13 +221,13 @@ def resolve_channel_map(channel_map, base_lookup, mask_lookup):
     final_channels = []
     for row in channel_map.itertuples():
         orig_channel, suffix = parse_channel_ref(row.channel)
-        final_channels.append(resolve_final_channel(row.plate, orig_channel, suffix, base_lookup, mask_lookup))
+        final_channels.append(resolve_final_channel(row.cycle, orig_channel, suffix, base_lookup, mask_lookup))
 
     duplicates = pd.Series(final_channels)[pd.Series(final_channels).duplicated()].unique()
     if len(duplicates) > 0:
         raise ValueError(f"channel_map resolves multiple rows to the same final channel(s): {sorted(duplicates)}")
 
-    updated = channel_map.drop(columns=["plate", "measure_in"]).copy()
+    updated = channel_map.drop(columns=["cycle", "measure_in"]).copy()
     updated["channel"] = final_channels
 
     measure_in_by_channel = dict(zip(final_channels, channel_map["measure_in"]))
@@ -190,7 +240,7 @@ def build_intensity_mask(channel_indices, measure_in_by_channel):
     return ",".join(f"{c}:{measure_in_by_channel.get(c, 'cell')}" for c in all_channels)
 
 
-def resolve_nucl_channels(manifest_path, manifest_registration_path, base_lookup):
+def resolve_nucl_channels(manifest_path, manifest_registration_path, plate_lookup):
     """Resolve --ref-nucl-channel/--qry-nucl-channel final ids.
 
     With a registration manifest: resolves EVERY row (one per independent
@@ -231,7 +281,7 @@ def resolve_nucl_channels(manifest_path, manifest_registration_path, base_lookup
                 f"registration manifest to read a reference_channel from instead."
             )
 
-        final = resolve_final_channel(plate, int(value), None, base_lookup, {})
+        final = resolve_final_channel(plate, int(value), None, plate_lookup, {}, key_col="plate")
         return final, final
 
     manifest_registration = pd.read_csv(manifest_registration_path, sep="\t", dtype=str)
@@ -256,8 +306,8 @@ def resolve_nucl_channels(manifest_path, manifest_registration_path, base_lookup
         ref_channel = int(row["reference_channel"])
         qry_channel = int(query_channels[0])
 
-        ref_final = resolve_final_channel(ref_plate, ref_channel, None, base_lookup, {})
-        qry_final = resolve_final_channel(qry_plate, qry_channel, None, base_lookup, {})
+        ref_final = resolve_final_channel(ref_plate, ref_channel, None, plate_lookup, {}, key_col="plate")
+        qry_final = resolve_final_channel(qry_plate, qry_channel, None, plate_lookup, {}, key_col="plate")
         resolved_by_ref_plate[ref_plate] = (ref_final, qry_final)
 
     distinct_pairs = set(resolved_by_ref_plate.values())
@@ -279,7 +329,7 @@ def build_display_percentile(channel_indices, default_percentile=99.9):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--channel_map", required=True, help="User channel_map TSV (plate + original channel numbering).")
+    parser.add_argument("--channel_map", required=True, help="User channel_map TSV (cycle + original channel numbering).")
     parser.add_argument("--channel_indices", required=True, nargs="+",
                          help="One or more finalize channel_indices.tsv files - one per independent reference-plate group.")
     parser.add_argument("--manifest", required=True, help="Raw rn_manifest TSV.")
@@ -290,15 +340,17 @@ def main():
     parser.add_argument("--output_extra_args", default="measure_intensity_extra_args.txt")
     args = parser.parse_args()
 
-    # One file per independent reference-plate group - concatenated rather than
-    # resolved against just one, since a channel_map row's plate can belong to
-    # any group, and plate names never collide across groups so this is a safe
-    # union (base_lookup/mask_lookup are keyed by plate, not just channel).
+    # One file per independent reference-plate group, concatenated. channel_map rows
+    # are keyed by cycle, which every group shares, so a single map resolves for all of
+    # them - build_channel_lookups errors if the groups disagree on a final index. The
+    # manifests name plates rather than cycles, so nucleus-channel resolution gets its
+    # own plate-keyed lookup off the same concatenated table.
     channel_indices = pd.concat(
         [pd.read_csv(p, sep="\t", dtype={"plate": str, "ref_plate": str}) for p in args.channel_indices],
         ignore_index=True,
     )
-    base_lookup, mask_lookup = build_channel_lookups(channel_indices)
+    base_lookup, mask_lookup = build_channel_lookups(channel_indices, key_col="cycle")
+    plate_lookup, _ = build_channel_lookups(channel_indices, key_col="plate")
 
     # measure_intensity always runs (even with no scaling/channel_map requested), so this
     # has to produce a usable --intensity-mask/--ref-nucl-channel/--qry-nucl-channel even
@@ -322,7 +374,7 @@ def main():
     if args.manifest_registration.split("/")[-1] != NO_REGISTRATION_MANIFEST:
         manifest_registration_path = args.manifest_registration
 
-    ref_nucl_channel, qry_nucl_channel = resolve_nucl_channels(args.manifest, manifest_registration_path, base_lookup)
+    ref_nucl_channel, qry_nucl_channel = resolve_nucl_channels(args.manifest, manifest_registration_path, plate_lookup)
     display_percentile = build_display_percentile(channel_indices)
 
     # No quotes around display_percentile: intensity.nf substitutes this whole file
