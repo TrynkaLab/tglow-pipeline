@@ -1,10 +1,50 @@
 #!/usr/bin/env nextflow
 
+// Picks the qc_n_sample_decon most cell-dense fields (one per well, spread across
+// plates) from object_features, for Tab 4's before/after decon examples - decon's
+// effect is hard to judge on a sparse field. See select_decon_samples.py.
+process qc_select_decon_samples {
+    label params.qc_label
+
+    conda params.rn_conda_env
+    container params.rn_container
+
+    publishDir "$params.rn_publish_dir/rr__qc/samples/decon"
+
+    input:
+        path plate_dirs, stageAs: "measurements/*"
+        val n_samples
+    output:
+        path "decon_samples.tsv", emit: samples
+    script:
+        """
+        select_decon_samples.py --input measurements --n ${n_samples} \
+        --output decon_samples.tsv
+        """
+    stub:
+        // One fabricated row per staged plate dir, rather than just a header: the
+        // plate names are real (stage_as_plate names its output dir after the plate),
+        // so the registration join in qc_report.nf and qc_decon_samples itself still
+        // get exercised under -stub-run. The well/field/count are placeholders -
+        // qc_decon_samples' own stub block never reads an image.
+        """
+        printf "plate\\trow\\tcol\\twell\\tfield\\tn_cells\\n" > decon_samples.tsv
+        for plate_dir in measurements/*/; do
+            printf "%s\\tA\\t1\\tA01\\t1\\t1\\n" "\$(basename \$plate_dir)" >> decon_samples.tsv
+        done
+        """
+}
+
+
 // Build one "before decon" / "after decon" side-by-side PNG per channel for a single
-// sampled well. Reuses stage_cellprofiler.py (the same tool `finalize` uses to apply
+// sampled field. Reuses stage_cellprofiler.py (the same tool `finalize` uses to apply
 // registration and merge cycle channels) against the raw image dir and the decon dir in
 // turn, so the comparison is made at the same final, registration-merged channel layout
 // the rest of the pipeline uses - without reimplementing that merge logic here.
+//
+// The (well, field) pairs come from qc_select_decon_samples (the most cell-dense
+// fields), so the field is staged explicitly rather than always taking field 1, and
+// n_cells is carried through purely for the output filenames/titles.
 process qc_decon_samples {
     label params.sc_label
 
@@ -15,7 +55,7 @@ process qc_decon_samples {
     publishDir "$params.rn_publish_dir/rr__qc/samples/decon"
 
     input:
-        tuple val(well_id), val(ref_plate), val(qry_plates)
+        tuple val(well_id), val(ref_plate), val(qry_plates), val(field), val(n_cells)
         path raw_image_dir
         path decon_dir
         path registration_dir
@@ -34,7 +74,7 @@ process qc_decon_samples {
         --output_format OME_TIFF \
         --well ${well_id} \
         --plate ${ref_plate} \
-        --fields 1 \
+        --fields ${field} \
         ${merge_flag} \
         ${registration_flag}
 
@@ -44,7 +84,7 @@ process qc_decon_samples {
         --output_format OME_TIFF \
         --well ${well_id} \
         --plate ${ref_plate} \
-        --fields 1 \
+        --fields ${field} \
         ${merge_flag} \
         ${registration_flag}
 
@@ -53,13 +93,15 @@ process qc_decon_samples {
         --after ./after \
         --plate ${ref_plate} \
         --well ${well_id} \
+        --field ${field} \
+        --n_cells ${n_cells} \
         --crop_pct ${params.qc_decon_crop_pct} \
         --output ./before_after
         """
     stub:
         """
         mkdir -p before_after
-        touch before_after/${ref_plate}_${well_id}_ch0_before_after.png
+        touch before_after/${ref_plate}_${well_id}_${field}_ch0_cells${n_cells}_before_after.png
         """
 }
 

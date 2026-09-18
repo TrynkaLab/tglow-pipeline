@@ -538,7 +538,7 @@
         "qc_n_sample_decon": {
           "type": "integer",
           "default": 10,
-          "description": "Number of randomly sampled wells used to build the before/after decon comparison images in Tab 4"
+          "description": "Number of fields used to build the before/after decon comparison images in Tab 4. The most cell-dense fields are picked (one field per well, spread across plates) - decon's effect can't be judged on a sparse field."
         },
         "qc_decon_crop_pct": {
           "type": "number",

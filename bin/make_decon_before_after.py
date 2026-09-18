@@ -6,9 +6,11 @@ once against the decon dir - see processes/qc.nf: qc_decon_samples) into one
 side-by-side max-projected PNG per channel, center-cropped to --crop_pct of the
 original size so decon's effect is actually visible at QC-thumbnail scale.
 
-Run once per sampled well by qc_decon_samples. Output filenames
-(<plate>_<well>_ch<channel>_before_after.png) are the exact naming convention
-tglow.qc.tab_decon.build_before_after_images expects.
+Run once per sampled field by qc_decon_samples. Output filenames
+(<plate>_<well>_<field>_ch<channel>_cells<n_cells>_before_after.png) are the exact
+naming convention tglow.qc.tab_decon.build_before_after_images expects - field and
+cell count are part of the name because samples are picked per field by cell
+density (see select_decon_samples.py), so several fields of one plate can appear.
 """
 
 import argparse
@@ -27,8 +29,8 @@ log.setLevel(logging.DEBUG)
 
 def load_merged_stack(stage_dir):
     """stage_cellprofiler.py --output_format OME_TIFF writes one <field>.ome.tiff per field,
-    each a (C, Z, Y, X) stack with every registration-merged channel. QC only needs one
-    field, so just take the first one found."""
+    each a (C, Z, Y, X) stack with every registration-merged channel. qc_decon_samples
+    stages the single sampled field (--fields <field>), so just take the first one found."""
     paths = sorted(glob.glob(os.path.join(stage_dir, "**", "*.ome.tiff"), recursive=True))
     if not paths:
         raise RuntimeError(f"No .ome.tiff files found under {stage_dir}")
@@ -83,8 +85,8 @@ def main(args):
             ax.set_title(title)
             ax.axis("off")
 
-        fig.suptitle(f"{args.plate} {args.well} - channel {channel}")
-        outfile = os.path.join(args.output, f"{args.plate}_{args.well}_ch{channel}_before_after.png")
+        fig.suptitle(f"{args.plate} {args.well} field {args.field} - channel {channel} ({args.n_cells} cells)")
+        outfile = os.path.join(args.output, f"{args.plate}_{args.well}_{args.field}_ch{channel}_cells{args.n_cells}_before_after.png")
         # 300 dpi (matching run_flatfield_estimation.py's own plots) so the published
         # PNG is usable outside the report - e.g. dropped into a figure or zoomed into
         # for a real look at the decon result. The QC report embeds a copy downscaled
@@ -100,6 +102,8 @@ if __name__ == "__main__":
     parser.add_argument("--after", required=True, help="Dir of registration-merged OME-TIFFs staged from the decon output")
     parser.add_argument("--plate", required=True, help="Reference plate name (used in output filenames)")
     parser.add_argument("--well", required=True, help="Well ID, e.g. A01 (used in output filenames)")
+    parser.add_argument("--field", required=True, help="Field number the before/after stacks were staged from (used in output filenames)")
+    parser.add_argument("--n_cells", required=True, type=int, help="Segmented cell count of that field - why it was sampled (used in output filenames and titles)")
     parser.add_argument("--output", required=True, help="Output directory for the before/after PNGs")
     parser.add_argument("--crop_pct", type=float, default=25.0, help="Center crop applied to each channel before plotting, as a %% of the original width/height (100 = no crop). Default: 25.")
     parser.add_argument("--normalize-to-max", action=argparse.BooleanOptionalAction, default=False,

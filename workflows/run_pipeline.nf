@@ -315,7 +315,6 @@ workflow run_pipeline {
                 manifest_registration_file,
                 params.rn_manifest_registration != null,
                 blacklist_file,
-                well_channel,
                 flatfield_out,
                 decon_out,
                 registration_out,

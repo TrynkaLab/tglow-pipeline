@@ -1,7 +1,7 @@
 #!/usr/bin/env nextflow
 
 include { stage_as_plate as qc_stage_as_plate } from '../processes/intensity.nf'
-include { qc_decon_samples; qc_select_debris_samples; qc_debris_samples; qc_render_report } from '../processes/qc.nf'
+include { qc_select_decon_samples; qc_decon_samples; qc_select_debris_samples; qc_debris_samples; qc_render_report } from '../processes/qc.nf'
 
 // Builds the self-contained QC report (params.qc_run). Tab 1 (general QC) is always
 // produced from measure_intensity's output (guaranteed present - qc_run requires
@@ -22,7 +22,6 @@ workflow qc_report {
         manifest_registration_file   // file(params.rn_manifest_registration), or NO_REGISTRATION_MANIFEST
         has_registration              // bool: params.rn_manifest_registration != null
         blacklist_file                // file(params.rn_blacklist), or NO_BLACKLIST
-        well_channel                  // tuple(plate, Well) - setup.out.well_channel
         flatfield_out                 // flatfield_estimation.out.flatfield_out (barrier only), or Channel.empty() if !ff_run
         decon_out                     // tuple(well, manifest, path) from deconvolute, or Channel.empty() if !dc_run
         registration_out              // tuple(well, RegistrationRecord, path) from register, or Channel.empty() if !has_registration
@@ -91,13 +90,16 @@ workflow qc_report {
         //------------------------------------------------------------------------
         // Tab 4: decon before/after samples
         //
-        // Deterministic (stride-based, no RNG) sample of qc_n_sample_decon wells -
-        // keeps -resume stable and avoids needing a fixed seed across Groovy/Python.
-        // With registration, samples are drawn from every registration group's
-        // reference plate (one candidate per (ref_plate, well) pair, deduplicated
-        // on that composite key since well IDs repeat across plates) - not just
-        // the first group. Without registration, samples are drawn across all
-        // plates.
+        // The qc_n_sample_decon most cell-dense fields (one field per well, spread
+        // across plates - see select_decon_samples.py), picked from the same
+        // measurements Tab 1/2/5 read. Decon's effect can't be judged on a sparse
+        // field, which is what the previous content-blind sample of wells regularly
+        // landed on. Selection is deterministic (no RNG), so -resume stays stable.
+        //
+        // Note this makes Tab 4 wait on all of finalize_images' measurements, where
+        // it previously only waited on decon itself - the before/after PNGs are now
+        // rendered at the end of the run. Nothing else changes: the raw and decon
+        // dirs are publish dirs read directly as path inputs.
         //------------------------------------------------------------------------
         dc_params_json = groovy.json.JsonOutput.toJson([
             dc_mode: params.dc_mode,
@@ -110,36 +112,38 @@ workflow qc_report {
 
         show_decon = params.dc_run
         if (show_decon) {
-            if (has_registration) {
-                sample_candidates = manifest_registration
-                    .combine(well_channel)
-                    .filter { reg, plate, well -> plate == reg.ref_plate }
-                    .map { reg, plate, well -> tuple(well.well, reg.ref_plate, reg.qry_plates) }
-                    .unique { [it[0], it[1]] }
-                    .toSortedList { a, b -> (a[1] + a[0]) <=> (b[1] + b[0]) }
-            } else {
-                sample_candidates = well_channel
-                    .map { plate, well -> tuple(well.key, plate, well.well) }
-                    .unique { it[0] }
-                    .map { key, plate, well_id -> tuple(well_id, plate, []) }
-                    .toSortedList { a, b -> (a[1] + a[0]) <=> (b[1] + b[0]) }
-            }
+            decon_sample_rows = qc_select_decon_samples(measurements_dir, params.qc_n_sample_decon)
+                .samples
+                .splitCsv(header: true, sep: '\t')
+                .map { row -> tuple(row.plate, row.well, row.field, row.n_cells) }
 
-            decon_sample_tuples = sample_candidates.flatMap { candidates ->
-                def n = Math.min(params.qc_n_sample_decon as int, candidates.size())
-                if (n == 0) return []
-                def stride = Math.max(1, (candidates.size() / n) as int)
-                (0..<n).collect { i -> candidates[Math.min(i * stride, candidates.size() - 1)] }
+            if (has_registration) {
+                // Measurement rows carry the reference plate (finalize stages with
+                // --plate <ref> --plate_merge <qry>, see processes/finalize.nf), so the
+                // sampled plate joins straight back onto the registration manifest to
+                // recover the query plates qc_decon_samples has to merge in. No
+                // well_channel filter needed either way - only wells that were actually
+                // processed have measurements in the first place.
+                decon_sample_tuples = decon_sample_rows
+                    .combine(manifest_registration.map { reg -> tuple(reg.ref_plate, reg.qry_plates) }, by: 0)
+                    .map { plate, well_id, field, n_cells, qry_plates -> tuple(well_id, plate, qry_plates, field, n_cells) }
+            } else {
+                decon_sample_tuples = decon_sample_rows
+                    .map { plate, well_id, field, n_cells -> tuple(well_id, plate, [], field, n_cells) }
             }
 
             decon_barrier = decon_out.collect()
+            // .ifEmpty([]) for the same reason as debris_images below: zero samples
+            // (no segmented cells anywhere - a run where cellpose found nothing)
+            // means qc_decon_samples is never invoked, and a bare .collect() on its
+            // output would then never resolve - silently stalling qc_render_report.
             decon_images = qc_decon_samples(
                 decon_sample_tuples,
                 file(params.rn_image_dir),
                 file(params.rn_decon_dir),
                 registration_images_dir,
                 decon_barrier,
-            ).images.collect()
+            ).images.collect().ifEmpty([])
         } else {
             // Empty list + stageAs glob in qc_render_report means the "decon_samples"
             // dir simply won't exist - same convention already used elsewhere for a
