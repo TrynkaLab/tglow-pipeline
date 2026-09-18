@@ -41,14 +41,10 @@ import os
 import warnings
 import numpy as np
 import pandas as pd
-import matplotlib.pyplot as plt
 
 from skimage.filters import threshold_li, threshold_otsu
 from skimage.measure import regionprops_table
 from skimage.morphology import dilation, disk
-
-from matplotlib.backends.backend_pdf import PdfPages
-from scipy.stats import gaussian_kde
 
 from tglow.io.image_query import ImageQuery
 from tglow.io.tglow_io import AICSImageReader
@@ -235,39 +231,6 @@ def calculate_log_otsu(pixels, value_norm=256):
     otsu_threshold = np.exp(otsu_log)
 
     return otsu_threshold
-
-
-def parse_display_percentile(value):
-    """
-    Parse per-channel display percentiles.
-
-    Format
-    ------
-    channel:percentile,channel:percentile
-
-    Example
-    -------
-    "0:99.8,3:99.98,5:99.9"
-    """
-    display_percentile = {}
-
-    for item in value.split(","):
-        try:
-            channel, percentile = item.split(":")
-        except ValueError:
-            raise ValueError(f"Invalid display percentile '{item}'. Expected format 'channel:percentile'.")
-
-        channel = int(channel)
-        percentile = float(percentile)
-
-        if not 0 < percentile <= 100:
-            raise ValueError(
-                f"Invalid percentile '{percentile}' for channel {channel}. Percentile must be between 0 and 100."
-            )
-
-        display_percentile[channel] = percentile
-
-    return display_percentile
 
 
 def parse_intensity_mask(value):
@@ -884,205 +847,6 @@ def calculate_debris_mask(
     return df_debris
 
 # ============================================================
-# Plot functions
-# ============================================================
-def plot_debris_evaluation(
-    image,
-    cell_binary,
-    cell_extended,
-    debris_mask,
-    channel,
-    cellmask_expansion = 0,
-    plate=None,
-    well=None,
-    field=None,
-    method=None,
-    display_percentile=99.5,
-    display_vmax=None,
-    show=False,
-    pdf=None,
-    figsize=(18, 4)
-):
-    """
-    Plot debris evaluation for one field and one channel.
-
-    The function performs plotting only. The image and all
-    masks are assumed to have already been calculated.
-
-    The figure contains:
-
-        1. Original
-        2. Expanded cell mask
-        3. Cell-free image
-        4. Debris mask
-        5. Background only
-
-    Parameters
-    ----------
-    image : np.ndarray
-        Single-channel image with shape (Y, X).
-
-    cell_binary : np.ndarray
-        Binary cell mask with shape (Y, X).
-
-    cell_extended : np.ndarray
-        Expanded binary cell mask with shape (Y, X).
-
-    debris_mask : np.ndarray
-        Debris mask for the current channel with shape (Y, X).
-
-    channel : int
-        Channel index.
-
-    cellmask_expansion : int
-        Cell mask expansion identifier.
-
-    plate : str, optional
-        Plate identifier.
-
-    well : str, optional
-        Well identifier.
-
-    field : int or str, optional
-        Field identifier.
-
-    method : str
-        Method identifier.
-
-    display_percentile : float
-        Percentile used to determine the display intensity range.
-
-    display_vmax : float, optional
-        Maximum intensity for image display. If None, the
-        display percentile is used.
-
-    show : bool
-        Whether to display the figure.
-
-    pdf : PdfPages, optional
-        Open PdfPages object. If provided, the figure is added
-        to this PDF.
-
-    figsize : tuple
-        Figure size.
-    """
-
-    # ========================================================
-    # Prepare
-    # ========================================================
-    image = np.asarray(image, dtype=float)
-    cell_binary = np.asarray(cell_binary, dtype=bool)
-    cell_extended = np.asarray(cell_extended, dtype=bool)
-    debris_mask = np.asarray(debris_mask, dtype=bool)
-
-    # Validate dimensions
-    if image.ndim != 2:
-        raise ValueError(f"image must be 2D for one channel, got {image.shape}.")
-
-    if cell_binary.shape != image.shape:
-        raise ValueError(f"cell_binary dimensions do not match image dimensions: {cell_binary.shape} vs {image.shape}.")
-
-    if cell_extended.shape != image.shape:
-        raise ValueError(f"cell_extended dimensions do not match image dimensions: {cell_extended.shape} vs {image.shape}.")
-
-    if debris_mask.shape != image.shape:
-        raise ValueError(f"debris_mask dimensions do not match image dimensions: {debris_mask.shape} vs {image.shape}.")
-
-    # ========================================================
-    # Display scaling
-    # ========================================================
-
-    if display_vmax is not None:
-        vmax = float(display_vmax)
-
-    else:
-        valid = image[np.isfinite(image) & (image != 0)]
-        if valid.size == 0:
-            vmax = 1
-        else:
-            if not 0 < display_percentile <= 100:
-                raise ValueError("display_percentile must be between 0 and 100.")
-            vmax = np.percentile(valid, display_percentile)
-            if vmax <= 0:
-                vmax = 1
-
-    # ========================================================
-    # Create plotted images
-    # ========================================================
-
-    cell_free = np.where(~cell_extended,image,0)
-    background_only = np.where(~cell_extended & ~debris_mask, image, 0)
-
-    # ---------------------------------------------------------
-    # Create figure
-    # ---------------------------------------------------------
-    fig, axes = plt.subplots(1,5,figsize=figsize)
-
-    # Original
-    im = axes[0].imshow(image, vmin=0, vmax=vmax, cmap="inferno")
-    axes[0].set_title(f"Original\nChannel {channel}")
-    fig.colorbar(im, ax=axes[0], fraction=0.046, pad=0.04)
-
-    # Expanded cell mask
-    axes[1].imshow(cell_extended, cmap="gray", vmin=0, vmax=1)
-    axes[1].set_title(f"Cell mask\nexpansion = {cellmask_expansion}")
-
-    # Cell-free image
-    im = axes[2].imshow(cell_free, vmin=0, vmax=vmax, cmap="inferno")
-    axes[2].set_title("Cell-free")
-    fig.colorbar(im, ax=axes[2], fraction=0.046, pad=0.04)
-
-    # Debris mask
-    axes[3].imshow(debris_mask, cmap="gray", vmin=0, vmax=1, interpolation="nearest")
-    axes[3].set_title("Debris mask")
-
-    # Background only
-    im = axes[4].imshow(background_only, vmin=0, vmax=vmax, cmap="inferno")
-    axes[4].set_title("Background only")
-    fig.colorbar(im, ax=axes[4], fraction=0.046, pad=0.04)
-
-    # Format axes and Figure title
-    for ax in axes:ax.axis("off")
-
-    title_parts = []
-
-    if plate is not None:
-        title_parts.append(f"Plate: {plate}")
-
-    if well is not None:
-        title_parts.append(f"Well: {well}")
-
-    if field is not None:
-        title_parts.append(f"Field: {field}")
-
-    if method is not None:
-        title_parts.append(f"Method: {method}")
-
-    if channel is not None:
-        title_parts.append(f"Channel: {channel}")
-
-    title_parts.append(f"Cell mask expansion: {cellmask_expansion}")
-
-    fig.suptitle(" | ".join(title_parts),fontsize=14)
-
-    plt.tight_layout(rect=[0, 0, 1, 0.96])
-
-    # ---------------------------------------------------------
-    # Add figure to PDF
-    # ---------------------------------------------------------
-    if pdf is not None:
-        pdf.savefig(fig, bbox_inches="tight")
-
-    # ---------------------------------------------------------
-    # Show / close
-    # ---------------------------------------------------------
-    if show:
-        plt.show()
-    else:
-        plt.close(fig)
-
-
-# ============================================================
 # Wide-format pivot helpers
 # ============================================================
 #
@@ -1230,13 +994,6 @@ def measure_well(
     debris_method="Otsu_log",
     value_norm=256,
 
-    # Debris evaluation plot
-    plot_debris_evaluation_enabled=False,
-    display_percentile=99.5,
-    display_vmax=None,
-
-    # General plotting/output
-    show_plot=False,
     output_format="parquet"
 ):
     """
@@ -1251,13 +1008,11 @@ def measure_well(
         4. Calculate debris masks and debris statistics.
         5. Measure image-level statistics for four image versions:
            background/all × debris retained/excluded.
-        6. Optionally generate a debris evaluation plot.
 
     After all fields are processed:
-        7. Combine cell-level measurements.
-        8. Combine image-level measurements.
-        9. Combine debris statistics.
-        10. Generate summary debris and threshold evaluation plots.
+        6. Combine cell-level measurements.
+        7. Combine image-level measurements.
+        8. Combine debris statistics.
 
     Returns
     -------
@@ -1338,8 +1093,7 @@ def measure_well(
     if qry_nucl_channel not in channel_list:
         raise IndexError(f"qry_nucl_channel {qry_nucl_channel} is not available. Available channels: {channel_list}")
 
-    # 6. Validate intensity_masks and display_percentile
-    ## check intensity_masks
+    # 6. Validate intensity_masks
     for ch in channel_list:
 
         if ch not in intensity_mask:
@@ -1347,9 +1101,6 @@ def measure_well(
 
         if intensity_mask[ch] not in {"cell", "nucleus"}:
             raise ValueError(f"Invalid intensity mask for channel {ch}: {intensity_mask[ch]}. Use 'cell' or 'nucleus'.")
-
-    ## check display_percentile
-    display_percentile = parse_display_percentile(display_percentile)
 
     # ---------------------------------------------------------
     # 7. Process each field
@@ -1404,14 +1155,6 @@ def measure_well(
         #compile results
         image_field_measurements = []
         debris_field_statistics = []
-
-        #open pdf for plot later
-        if plot_debris_evaluation_enabled:
-            pdf_path = os.path.join(well_output_dir, f"{field_number}_debris_evaluation.pdf")
-            pdf = PdfPages(pdf_path)
-        else: 
-            pdf = None
-
 
         # run per channel
         for ch in channel_list:
@@ -1495,30 +1238,6 @@ def measure_well(
 
             image_field_measurements.append(df_image_ch)
 
-            # -----------------------------------------------------
-            # Optional debris evaluation plot
-            if plot_debris_evaluation_enabled:
-
-                plot_debris_evaluation(
-                    image=image[ch],
-                    cell_binary=cell_binary,
-                    cell_extended=cell_extended,
-                    debris_mask=debris_mask_ch,
-                    channel=ch,
-                    plate=plate,
-                    well=well,
-                    field=field_number,
-                    method=debris_method,
-                    cellmask_expansion=cellmask_expansion,
-                    display_percentile=display_percentile[ch],
-                    display_vmax=display_vmax,
-                    show=show_plot,
-                    pdf=pdf)
-
-        if pdf is not None:
-            pdf.close()
-            print(f"Saved debris evaluation PDF to:\n{pdf_path}")
-
         # 7.5 Add registration count to image measurements
         df_image_field = pd.concat(image_field_measurements, ignore_index=True)
         df_image_field = df_image_field.merge(registration_count[["plate_well_field", "n_cells_reg_corr_pass"]], on="plate_well_field", how="left")
@@ -1588,12 +1307,6 @@ def main():
     parser.add_argument("--debris-method", default="Otsu_log", help="Debris thresholding method. Default: Otsu_log.")
     parser.add_argument("--value-norm", type=int, default=256, help="Value normalisation for Otsu_log. Default: 256.")
 
-    # Plotting
-    parser.add_argument("--plot-debris-evaluation-enabled", action="store_true", help="Generate debris evaluation PDFs.")
-    parser.add_argument("--display-percentile", required=True, help="Per-channel display percentiles. Format: channel:percentile,channel:percentile. Example: 0:99.8,3:99.98,5:99.9")
-    parser.add_argument("--display-vmax", type=float, default=None, help="Fixed maximum intensity for display.")
-    parser.add_argument("--show-plot", action="store_true", help="Display plots interactively.")
-
     # Output
     parser.add_argument("--output-format", default="parquet", choices=["parquet", "csv"], help="Output format. Default: parquet.")
 
@@ -1624,13 +1337,6 @@ def main():
         debris_method=args.debris_method,
         value_norm=args.value_norm,
 
-        # Debris evaluation plot
-        plot_debris_evaluation_enabled=args.plot_debris_evaluation_enabled,
-        display_percentile=args.display_percentile,
-        display_vmax=args.display_vmax,
-
-        # General plotting/output
-        show_plot=args.show_plot,
         output_format=args.output_format
     )
 

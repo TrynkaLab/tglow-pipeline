@@ -405,9 +405,25 @@ def apply_skip_scaling(scaling_index, channel_map):
     return scaling_index
 
 
-def compute_sigmoid_params(scaling_index, channel_map, image_df, controls, plate_col, sigmoid_tol, uint_max,
+def compute_sigmoid_params(scaling_index, channel_map, image_df, controls, plate_col, sigmoid_tol,
                             skip_sigmoid=False, debris_min_ratio=2.0, debris_max_pct=10.0, skip_debris_removal=False):
     """Per channel: fit sigmoid bias/slope from control-image lower/upper quantiles (R lines 236-292).
+
+    The fitted bias/slope are in RAW intensity units, because that's what they
+    get applied to: rescale_stack_inplace evaluates sigmoid(stack[channel], ...)
+    against the stack's own uint16 pixel values. measure_intensity reports raw
+    pixel values too, so the quantiles below are used as-is.
+
+    Deliberately NOT scaled by uint_max, unlike the R original (scaling_script.r
+    line 278). There the same features came from CellProfiler, which normalizes
+    images to 0-1, so the multiply converted them back to raw units; porting it
+    to measure_intensity's already-raw columns inflated x1/x2 by 65535x, which
+    put the whole curve far to the right of any real pixel value - the weight
+    pinned at ~tol for every intensity, making `stack /= (weight * (factor - 1) + 1)`
+    divide by ~1 and silently leaving every sigmoid channel unscaled.
+
+    uint_max is still used for the cell-level dynamic range (compute_dynamic_range),
+    which does need the 0-1 conversion - see its docstring.
 
     controls is the raw <plate> <well> <control_type> dataframe (or None) -
     each channel's control_population selects its own subset of control
@@ -466,8 +482,9 @@ def compute_sigmoid_params(scaling_index, channel_map, image_df, controls, plate
             "upper": upper_values,
         }, index=image_df.index).loc[controls_merged.index]
 
-        lower_q = cur_df.groupby("plate")["lower"].quantile(0.95) * uint_max
-        upper_q = cur_df.groupby("plate")["upper"].median() * uint_max
+        # Raw intensity units - see this function's docstring on why uint_max isn't applied.
+        lower_q = cur_df.groupby("plate")["lower"].quantile(0.95)
+        upper_q = cur_df.groupby("plate")["upper"].median()
 
         for plate in lower_q.index:
             x1 = lower_q[plate]
@@ -644,7 +661,7 @@ def main():
     parser.add_argument("--skip_debris_removal", action="store_true", help="Always use the bare (non-debris-removed) image feature for sigmoid fitting, ignoring debris_min_ratio/debris_max_pct")
     parser.add_argument("--debris_min_ratio", type=float, default=2.0, help="Minimum ch<N>__threshold_mean_ratio for an image to use that channel's _dbrm feature variant in sigmoid fitting")
     parser.add_argument("--debris_max_pct", type=float, default=10.0, help="Maximum ch<N>__debris_percentage for an image to use that channel's _dbrm feature variant in sigmoid fitting")
-    parser.add_argument("--uint_max", type=int, default=65535, help="Max value of the raw intensity range")
+    parser.add_argument("--uint_max", type=int, default=65535, help="Max value of the raw intensity range, used to put the cell-level dynamic range on a 0-1 scale. Does not apply to the sigmoid fit, which stays in raw intensity units")
     parser.add_argument("--plate_col", default="plate")
     parser.add_argument("--registration_threshold", type=float, default=0.6, help="Minimum registration correlation an object's matching columns must all meet to be kept")
     parser.add_argument("--registration_feature_pattern", default="registration_corr", help="Substring used to find per-channel-pair registration correlation columns in object_features")
@@ -682,7 +699,7 @@ def main():
     scaling_index = compute_plate_offsets(scaling_index, channel_map, cell_df, controls, args.plate_col)
     scaling_index = apply_skip_scaling(scaling_index, channel_map)
 
-    scaling_index = compute_sigmoid_params(scaling_index, channel_map, image_df, controls, args.plate_col, args.sigmoid_tol, args.uint_max,
+    scaling_index = compute_sigmoid_params(scaling_index, channel_map, image_df, controls, args.plate_col, args.sigmoid_tol,
                                             args.skip_sigmoid, args.debris_min_ratio, args.debris_max_pct, args.skip_debris_removal)
 
     # Before fill_missing_sigmoid, so a borrowing channel inherits its source's exact

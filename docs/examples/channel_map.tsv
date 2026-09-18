@@ -1,6 +1,6 @@
 cycle	channel	name	dynamic_range_feature	plate_offset_feature	sigmoid_lower_feature	sigmoid_upper_feature	control_population	measure_in	sigmoid_from_channel
-1	1	GFP	max	mean	background_mean	mean	negctrl	cell
-1	0	DAPI	max	mean	background_mean	mean	negctrl	cell
+1	1	GFP	max	mean	background_q75	otsu_log	negctrl	cell
+1	0	DAPI	max	mean	background_q75	otsu_log	negctrl	cell
 1	0:in	DAPI_nuclear	max	mean			negctrl	nucleus	DAPI
 1	0:ex	DAPI_cytoplasmic	max	mean			negctrl	cell	DAPI
-2	1	GFP_cycle2	max	mean	background_mean	mean	negctrl	cell
+2	1	GFP_cycle2	max	mean	background_q75	otsu_log	negctrl	cell

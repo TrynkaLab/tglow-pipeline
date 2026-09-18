@@ -63,6 +63,16 @@ resolved channel: `max` on cycle 2's channel 1 becomes `ch4__max`. Writing a
 value out in full (`ch0__background_mean`) opts out, which is how a row points
 at a *different* channel's feature on purpose.
 
+`sigmoid_lower_feature`/`sigmoid_upper_feature` bracket the soft threshold:
+the sigmoid reaches `sc_sigmoid_tol` at the lower value and `1 - tol` at the
+upper one, so pixels below the lower are left unscaled and pixels above the
+upper get the full scale factor. They want "top of the background" and "where
+signal starts" respectively - here `background_q75` (upper quartile of the
+cell-free region) and `otsu_log` (Otsu threshold on log-transformed pixels,
+more robust than plain `otsu` on skewed fluorescence intensities). Both are
+fitted in raw intensity units, per plate, across that channel's
+`control_population` images.
+
 `0:in`/`0:ex`
 reference the inclusive/exclusive channels demultiplexed from masking
 channel 0. Only channels that actually need scaling/a non-default mask need

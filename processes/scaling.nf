@@ -43,7 +43,7 @@ process update_channel_map {
         """
         touch updated_channel_map.tsv
         echo "0:cell" > intensity_mask.txt
-        echo "--ref-nucl-channel 0 --qry-nucl-channel 0 --display-percentile 0:99.9" > measure_intensity_extra_args.txt
+        echo "--ref-nucl-channel 0 --qry-nucl-channel 0" > measure_intensity_extra_args.txt
         """
 }
 

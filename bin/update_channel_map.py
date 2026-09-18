@@ -18,7 +18,7 @@ tglow-core's ProcessedImageProvider.build_channel_index) and produces:
   measure_intensity_features_with_debris.py, covering every final channel
   (not just the ones named in channel_map - missing ones default to "cell").
 - measure_intensity_extra_args.txt: a ready-to-use string of
-  `--ref-nucl-channel/--qry-nucl-channel/--display-percentile` flags for the
+  `--ref-nucl-channel/--qry-nucl-channel` flags for the
   same script, resolved from the manifest's cp_nucl_channel and (if given)
   the registration manifest's reference/query plate pairing.
 
@@ -409,11 +409,6 @@ def resolve_nucl_channels(manifest_path, manifest_registration_path, plate_looku
     return distinct_pairs.pop()
 
 
-def build_display_percentile(channel_indices, default_percentile=99.9):
-    all_channels = sorted(int(c) for c in channel_indices["channel"].unique())
-    return ",".join(f"{c}:{default_percentile}" for c in all_channels)
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--channel_map", required=True, help="User channel_map TSV (cycle + original channel numbering).")
@@ -462,18 +457,14 @@ def main():
         manifest_registration_path = args.manifest_registration
 
     ref_nucl_channel, qry_nucl_channel = resolve_nucl_channels(args.manifest, manifest_registration_path, plate_lookup)
-    display_percentile = build_display_percentile(channel_indices)
 
-    # No quotes around display_percentile: intensity.nf substitutes this whole file
-    # unquoted (`$(cat $extra_args)`) so --ref-nucl-channel/--qry-nucl-channel/
-    # --display-percentile split into separate argv entries - display_percentile
-    # itself has no spaces (comma-separated channel:percentile pairs), so it
-    # doesn't need protecting, and literal quote characters would otherwise pass
-    # straight through into argparse's value.
+    # Unquoted on purpose: intensity.nf substitutes this whole file unquoted
+    # (`$(cat $extra_args)`) so the flags split into separate argv entries, and
+    # literal quote characters would otherwise pass straight through into
+    # argparse's value.
     extra_args = (
         f"--ref-nucl-channel {ref_nucl_channel} "
-        f"--qry-nucl-channel {qry_nucl_channel} "
-        f"--display-percentile {display_percentile}"
+        f"--qry-nucl-channel {qry_nucl_channel}"
     )
     with open(args.output_extra_args, "w") as f:
         f.write(extra_args)
