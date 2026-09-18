@@ -55,14 +55,20 @@ workflow estimate_scaling_factors {
                 Channel.value(file(sc_control_list ?: "NO_CONTROLS"))
             )
 
-            scaling_channel = calc_out.scaling_factors.first()
-            scaling_index_channel = calc_out.scaling_index.first()
+            // No .first() on these: every input to calculate_scaling_factors is a value
+            // channel (collect()/Channel.value - see finalize_images.nf's call site), so
+            // its outputs are value channels already and .first() only logged "the
+            // operator `first` is useless...". If any of those inputs ever becomes a
+            // queue channel these need collapsing to a single value again, since they
+            // fan out to every per-well rescale task.
+            scaling_channel = calc_out.scaling_factors
+            scaling_index_channel = calc_out.scaling_index
 
             // Autoscale fits its own sigmoid bias/slope from the control images - use those
             // unless the user explicitly supplied manual overrides
             if (sc_scale_slope == null && sc_scale_bias == null) {
-                slope_channel = calc_out.scaling_slope.first()
-                bias_channel = calc_out.scaling_bias.first()
+                slope_channel = calc_out.scaling_slope
+                bias_channel = calc_out.scaling_bias
             }
         }
     emit:
