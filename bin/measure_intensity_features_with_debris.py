@@ -188,6 +188,10 @@ def map_nuclei_to_cells(cell_mask, nucl_mask):
 
         results.append({"cell_label": int(cell_label), "nucleus_labels": nucleus_labels.tolist(), "n_nuclei": len(nucleus_labels)})
 
+    # Empty mask; return the schema so downstream merges keep working
+    if not results:
+        return pd.DataFrame({"cell_label": pd.Series(dtype=int), "nucleus_labels": pd.Series(dtype=object), "n_nuclei": pd.Series(dtype=int)})
+
     return pd.DataFrame(results)
 
 
@@ -395,10 +399,20 @@ def measure_cell_features(
                 "corr_registration": corr_registration
             })
 
+    morphology_columns = ["cell_label", "centroid_y", "centroid_x", "area", "n_nuclei"]
+
+    # No cells in this field; return an empty frame with the full schema
+    if not rows:
+        LOGGER.warning("No cells found in cell mask, returning empty cell measurements")
+
+        measurement_columns = ["channel", "intensity_mean", "intensity_median", "intensity_min",
+                               "intensity_max", "intensity_q25", "intensity_q75", "corr_registration"]
+
+        return pd.DataFrame(columns=["cell_label"] + measurement_columns + morphology_columns[1:])
+
     measurements = pd.DataFrame(rows)
 
     # Add morphology
-    morphology_columns = ["cell_label", "centroid_y", "centroid_x", "area", "n_nuclei"]
     cell_measurement = measurements.merge(morphology[morphology_columns], on="cell_label", how="left")
 
     return cell_measurement
@@ -1241,6 +1255,9 @@ def measure_well(
         # 7.5 Add registration count to image measurements
         df_image_field = pd.concat(image_field_measurements, ignore_index=True)
         df_image_field = df_image_field.merge(registration_count[["plate_well_field", "n_cells_reg_corr_pass"]], on="plate_well_field", how="left")
+
+        # A field with no cells has no row in registration_count; that is 0 passing cells, not unknown
+        df_image_field["n_cells_reg_corr_pass"] = df_image_field["n_cells_reg_corr_pass"].fillna(0).astype(int)
 
         all_image_measurements.append(df_image_field)
         all_debris_statistics.append(pd.concat(debris_field_statistics, ignore_index=True))
