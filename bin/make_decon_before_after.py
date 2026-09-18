@@ -85,7 +85,11 @@ def main(args):
 
         fig.suptitle(f"{args.plate} {args.well} - channel {channel}")
         outfile = os.path.join(args.output, f"{args.plate}_{args.well}_ch{channel}_before_after.png")
-        fig.savefig(outfile, dpi=150, bbox_inches="tight")
+        # 300 dpi (matching run_flatfield_estimation.py's own plots) so the published
+        # PNG is usable outside the report - e.g. dropped into a figure or zoomed into
+        # for a real look at the decon result. The QC report embeds a copy downscaled
+        # to assets.MAX_IMAGE_DIMENSION regardless, so this doesn't grow the report.
+        fig.savefig(outfile, dpi=300, bbox_inches="tight")
         plt.close(fig)
         log.info(f"Wrote {outfile}")
 

@@ -98,7 +98,11 @@ def main(args):
         args.output,
         f"{args.plate}_{args.well}_{args.field}_ch{args.channel}_{args.sample_class}_pct{pct_str}_ratio{ratio_str}_debris.png",
     )
-    fig.savefig(outfile, dpi=150, bbox_inches="tight")
+    # 300 dpi (matching run_flatfield_estimation.py's own plots) so the published PNG is
+    # usable outside the report - the debris contour is thin enough that 150 dpi loses it
+    # when you zoom in. The QC report embeds a copy downscaled to
+    # assets.MAX_IMAGE_DIMENSION regardless, so this doesn't grow the report.
+    fig.savefig(outfile, dpi=300, bbox_inches="tight")
     plt.close(fig)
     log.info(f"Wrote {outfile}")
 
