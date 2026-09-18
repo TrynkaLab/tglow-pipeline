@@ -88,7 +88,7 @@ export NXF_ANSI_LOG=true
 # General Nextflow variables #
  
 # Nextflow version, change depending on installation you use
-export NXF_VER=26.04.6
+export NXF_VER=26.04
  
 # Singularity cache folder to use
 # Currently doesn't use signularity, but will do in the future
