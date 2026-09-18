@@ -23,7 +23,11 @@ process update_channel_map {
         path "updated_channel_map.tsv", emit: updated_channel_map
         path "intensity_mask.txt", emit: intensity_mask
         path "measure_intensity_extra_args.txt", emit: extra_args
-        path channel_map, emit: channel_map_out
+        // Re-emitted purely so publishDir copies the user's original channel_map next to
+        // the resolved one. Optional because this process also runs with no channel_map at
+        // all, where the input is the non-existent NO_CHANNEL_MAP sentinel - Nextflow stages
+        // that as a dangling symlink, so a required output here would fail the task.
+        path channel_map, emit: channel_map_out, optional: true
     script:
         """
         update_channel_map.py \
