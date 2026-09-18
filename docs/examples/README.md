@@ -61,7 +61,10 @@ The four `*_feature` columns name just the measured statistic - `max`,
 the map, so `update_channel_map` prefixes each value with its own row's
 resolved channel: `max` on cycle 2's channel 1 becomes `ch4__max`. Writing a
 value out in full (`ch0__background_mean`) opts out, which is how a row points
-at a *different* channel's feature on purpose.
+at a *different* channel's feature on purpose. Leaving one blank opts the
+channel out of that step - `none`/`na` are accepted as spellings of blank and
+resolve to an empty cell, rather than being prefixed into a `ch4__none`
+column that doesn't exist.
 
 `sigmoid_lower_feature`/`sigmoid_upper_feature` bracket the soft threshold:
 the sigmoid reaches `sc_sigmoid_tol` at the lower value and `1 - tol` at the

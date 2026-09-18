@@ -35,7 +35,9 @@ The four *_feature columns name just the measured statistic (`max`,
 ch<final>__<stat> columns, and the final index isn't knowable up front, each
 value is prefixed with its own row's resolved channel here. Writing a value
 out in full (`ch0__background_mean`) opts out, which is how a row points at
-another channel's feature on purpose - see prefix_feature.
+another channel's feature on purpose - see prefix_feature. A blank (or
+"none"/"na") value means the channel opts out of that step and is written
+out as an NA.
 
 Keying the channel_map by cycle rather than by plate is what lets one map cover
 a whole run: with several independent reference-plate groups (e.g. one per
@@ -225,12 +227,19 @@ def prefix_feature(value, final_channel):
     *different* channel's feature - e.g. giving a mask-derived channel the
     unmasked channel's background, which resolve_image_feature in
     calculate_scaling_factors.py explicitly supports.
+
+    An unset value (blank, or the "none"/"na" sentinels - see is_unset) is
+    written out as a genuine NA rather than prefixed. calculate_scaling_factors
+    tests these columns with pd.isna() to mean "this channel opts out of that
+    step", and "ch4__none" is a truthy name for a measurement column that
+    doesn't exist - lowercase "none" isn't one of pd.read_csv's default
+    na_values, so it survives the round trip as a literal string.
     """
-    if pd.isna(value):
-        return value
+    if is_unset(value):
+        return pd.NA
 
     text = str(value).strip()
-    if not text or CHANNEL_PREFIX_RE.match(text):
+    if CHANNEL_PREFIX_RE.match(text):
         return value
 
     return f"ch{final_channel}__{text}"
