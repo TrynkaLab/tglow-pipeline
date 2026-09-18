@@ -65,7 +65,7 @@ process qc_decon_samples {
 
 
 // Picks the top qc_n_sample_debris highest-debris images per (channel, class) -
-// "uncertain" and "trustworthy", the same 3-way classification Tab 7's summary
+// "uncertain" and "debris", the same 3-way classification Tab 7's summary
 // table uses (see tab_debris.py) - from image_features, for Tab 7's clickable
 // example viewers. See select_debris_samples.py.
 process qc_select_debris_samples {
@@ -142,7 +142,7 @@ process qc_debris_samples {
     stub:
         """
         mkdir -p debris_samples
-        touch debris_samples/${well.plate}_${well.well}_${field}_ch${channel_num}_${sample_class}_pct0.0_ratio0.0_debris.png
+        touch debris_samples/${well.plate}_${well.well}_${field}_ch${channel_num}_${sample_class}_pct0.00_ratio0.00_debris.png
         """
 }
 

@@ -1,26 +1,26 @@
 #!/usr/bin/env python
 
 """QC Tab 7 helper: pick the top-N highest-debris images per channel, for the
-"untrustworthy" ("no debris"), "uncertain" and "trustworthy" ("debris") classes.
+"no_debris", "uncertain" and "debris" classes.
 
 Reads image_features (same per-plate directory layout calculate_scaling_factors.py
 and the QC report already read, via tglow.qc.io.load_measurements) and, for every
 channel with a ch<N>__debris_percentage column, writes the N rows with the highest
-debris_percentage (or, for "untrustworthy", the highest threshold_mean_ratio) in
+debris_percentage (or, for "no_debris", the highest threshold_mean_ratio) in
 each class to a TSV - plate/row/col/well/field identify the image,
 channel/sample_class/debris_percentage say why it was picked.
 
 All three classes mirror tab_debris.py's module docstring (see there for the full
-three-way split): "untrustworthy" (threshold_mean_ratio < debris_min_ratio - the
-threshold is too close to the background mean to trust debris_percentage at all,
-so this class is ranked by ratio descending instead - the borderline "maybe
-actually fine" cases just below the trust boundary, useful for sanity-checking
-where debris_min_ratio is set), "uncertain" (threshold_mean_ratio >=
-debris_min_ratio AND debris_percentage >= debris_max_pct) and "trustworthy"
-(threshold_mean_ratio >= debris_min_ratio AND debris_percentage < debris_max_pct),
-both ranked by debris_percentage descending - "trustworthy" surfaces the
-highest-debris images that still passed, useful for sanity-checking how dirty a
-"clean" image can still be right at the threshold boundary. A run with no
+three-way split): "no_debris" (threshold_mean_ratio < debris_min_ratio - the
+threshold sits close to the background mean, which suggests there is no debris to
+separate out, so debris_percentage isn't meaningful and this class is ranked by
+ratio descending instead - the borderline cases just below the boundary, useful
+for sanity-checking where debris_min_ratio is set), "uncertain"
+(threshold_mean_ratio >= debris_min_ratio AND debris_percentage >= debris_max_pct)
+and "debris" (threshold_mean_ratio >= debris_min_ratio AND debris_percentage <
+debris_max_pct), both ranked by debris_percentage descending - "debris" surfaces
+the highest-debris images that still passed, useful for sanity-checking how dirty
+an acceptable image can still be right at the threshold boundary. A run with no
 qualifying images for a channel/class yields zero samples for it rather than N.
 
 Consumed by gamma/processes/qc.nf's qc_debris_samples, which re-renders each
@@ -49,16 +49,17 @@ CHANNEL_COLUMN_RE = re.compile(r"^ch(\d+)__debris_percentage$")
 OUTPUT_COLUMNS = ["channel", "sample_class", "plate", "row", "col", "well", "field", "debris_percentage", "threshold_mean_ratio"]
 
 CLASS_UNCERTAIN = "uncertain"
-CLASS_TRUSTWORTHY = "trustworthy"
-CLASS_UNTRUSTWORTHY = "untrustworthy"
+CLASS_DEBRIS = "debris"
+CLASS_NO_DEBRIS = "no_debris"
 
 
 def select_debris_samples(image_features, n, debris_max_pct, debris_min_ratio):
     """Top n rows per (channel, class), concatenated into one long dataframe.
 
-    "untrustworthy" is ranked by threshold_mean_ratio descending rather than
-    debris_percentage - its whole point is that the ratio is too low to trust the
-    percentage, so the percentage isn't a meaningful ranking criterion there.
+    "no_debris" is ranked by threshold_mean_ratio descending rather than
+    debris_percentage - a ratio below debris_min_ratio means the threshold sits in
+    the background, so the percentage it produces isn't a meaningful ranking
+    criterion there.
     """
     channels = sorted(
         int(m.group(1)) for col in image_features.columns for m in [CHANNEL_COLUMN_RE.match(col)] if m
@@ -73,13 +74,13 @@ def select_debris_samples(image_features, n, debris_max_pct, debris_min_ratio):
             continue
 
         df = image_features[["plate", "row", "col", "well", "field", pct_col, ratio_col]].dropna(subset=[pct_col, ratio_col])
-        trustworthy_ratio_df = df[df[ratio_col] >= debris_min_ratio]
-        untrustworthy_ratio_df = df[df[ratio_col] < debris_min_ratio]
+        above_ratio_df = df[df[ratio_col] >= debris_min_ratio]
+        below_ratio_df = df[df[ratio_col] < debris_min_ratio]
 
         classes = [
-            (CLASS_UNTRUSTWORTHY, untrustworthy_ratio_df, ratio_col),
-            (CLASS_UNCERTAIN, trustworthy_ratio_df[trustworthy_ratio_df[pct_col] >= debris_max_pct], pct_col),
-            (CLASS_TRUSTWORTHY, trustworthy_ratio_df[trustworthy_ratio_df[pct_col] < debris_max_pct], pct_col),
+            (CLASS_NO_DEBRIS, below_ratio_df, ratio_col),
+            (CLASS_UNCERTAIN, above_ratio_df[above_ratio_df[pct_col] >= debris_max_pct], pct_col),
+            (CLASS_DEBRIS, above_ratio_df[above_ratio_df[pct_col] < debris_max_pct], pct_col),
         ]
 
         for sample_class, class_df, sort_col in classes:
@@ -106,7 +107,7 @@ def main():
     parser.add_argument("--input", required=True, help="Directory of per-plate subdirs holding image_features.parquet (as produced by measure_intensity + stage_as_plate)")
     parser.add_argument("--n", type=int, default=10, help="Number of highest-debris images to select per channel")
     parser.add_argument("--debris_max_pct", type=float, default=10.0, help="Max ch<N>__debris_percentage for an image to count as clean - only images above this are eligible as debris examples")
-    parser.add_argument("--debris_min_ratio", type=float, default=2.0, help="Min ch<N>__threshold_mean_ratio for the threshold to be trustworthy - only images at or above this are eligible as debris examples")
+    parser.add_argument("--debris_min_ratio", type=float, default=2.0, help="Min ch<N>__threshold_mean_ratio for the threshold to separate debris from background - images below this are classed 'no_debris' instead")
     parser.add_argument("--output", required=True, help="Output TSV path")
     args = parser.parse_args()
 

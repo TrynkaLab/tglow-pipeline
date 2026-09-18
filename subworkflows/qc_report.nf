@@ -168,7 +168,7 @@ workflow qc_report {
 
         //------------------------------------------------------------------------
         // Tab 7: debris - top qc_n_sample_debris highest-debris images per
-        // (channel, class) - "untrustworthy", "uncertain" and "trustworthy" -
+        // (channel, class) - "no_debris", "uncertain" and "debris" -
         // rendered as debris-mask overlay PNGs. No show_debris flag (unlike decon/flatfield/
         // scaling) - Tab 7 is column-presence-gated the same way Tab 5 already
         // is, so this always attempts to run and degrades to "no samples" on

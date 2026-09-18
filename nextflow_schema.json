@@ -428,12 +428,12 @@
         "sc_debris_max_pct": {
           "type": "number",
           "default": 10.0,
-          "description": "Max ch<N>__debris_percentage for an image to count as clean. Used by Tab 7 (debris) in the QC report's \"with debris\"/\"without debris\" classification (with debris requires debris_percentage above this AND a trustworthy threshold - see sc_debris_min_ratio), and by calculate_scaling_factors (sc_autoscale) to decide, per image, whether to use that image's debris-removed feature variant for sigmoid fitting - see sc_skip_debris_removal. Experiment-specific - tune per run."
+          "description": "Max ch<N>__debris_percentage for an image to count as clean. Used by Tab 7 (debris) in the QC report's no_debris/debris/uncertain classification (an image above this, whose threshold does separate debris from background, is classed \"uncertain\" rather than \"debris\" - see sc_debris_min_ratio), and by calculate_scaling_factors (sc_autoscale) to decide, per image, whether to use that image's debris-removed feature variant for sigmoid fitting - see sc_skip_debris_removal. Experiment-specific - tune per run."
         },
         "sc_debris_min_ratio": {
           "type": "number",
           "default": 2,
-          "description": "Min ch<N>__threshold_mean_ratio for the threshold to be trustworthy - below this, the threshold sits too close to the background mean to trust debris_percentage either way. Used by Tab 7 (debris) in the QC report's \"with debris\"/\"without debris\" classification (see sc_debris_max_pct) and by calculate_scaling_factors (sc_autoscale) - see sc_debris_max_pct. Experiment-specific - tune per run."
+          "description": "Min ch<N>__threshold_mean_ratio for the threshold to separate debris from background - below this it sits too close to the background mean, which suggests there is no debris to find, so the image is classed \"no_debris\" and its debris_percentage is not used. Used by Tab 7 (debris) in the QC report's no_debris/debris/uncertain classification (see sc_debris_max_pct) and by calculate_scaling_factors (sc_autoscale) - see sc_debris_max_pct. Experiment-specific - tune per run."
         },
         "sc_scale_in_finalize": {
           "type": "boolean",

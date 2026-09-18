@@ -84,10 +84,16 @@ def main(args):
     if debris_mask.any():
         ax_with.contour(debris_mask, colors="red", linewidths=0.8)
     fig.colorbar(im, ax=[ax_without, ax_with], shrink=0.8, label="Intensity")
-    fig.suptitle(f"{args.plate} {args.well} field {args.field} - channel {args.channel} ({args.sample_class})\ndebris%={args.debris_percentage}, ratio={args.threshold_ratio}")
-
-    pct_str = f"{float(args.debris_percentage):.1f}"
+    # Rounded once, for both the title and the filename: the QC report's image
+    # caption is parsed back out of the filename (see tab_debris.sample_debris_images),
+    # so a single format here keeps the caption and the plot showing the same numbers.
+    pct_str = f"{float(args.debris_percentage):.2f}"
     ratio_str = f"{float(args.threshold_ratio):.2f}"
+
+    # Class tokens are snake_case in the filename ("no_debris"); read better spaced out
+    class_label = args.sample_class.replace("_", " ")
+    fig.suptitle(f"{args.plate} {args.well} field {args.field} - channel {args.channel} ({class_label})\ndebris%={pct_str}, ratio={ratio_str}")
+
     outfile = os.path.join(
         args.output,
         f"{args.plate}_{args.well}_{args.field}_ch{args.channel}_{args.sample_class}_pct{pct_str}_ratio{ratio_str}_debris.png",
@@ -104,7 +110,7 @@ if __name__ == "__main__":
     parser.add_argument("--plate", required=True)
     parser.add_argument("--well", required=True)
     parser.add_argument("--field", required=True)
-    parser.add_argument("--sample_class", required=True, help="Debris classification this sample belongs to ('untrustworthy', 'uncertain' or 'trustworthy'), embedded in the output filename/title")
+    parser.add_argument("--sample_class", required=True, help="Debris classification this sample belongs to ('no_debris', 'uncertain' or 'debris'), embedded verbatim in the output filename and shown space-separated in the plot title")
     parser.add_argument("--debris_percentage", required=True, help="Measured debris percentage, embedded in the output filename/title")
     parser.add_argument("--threshold_ratio", required=True, help="Measured threshold/mean ratio, embedded in the output filename/title")
     parser.add_argument("--output", required=True, help="Output directory")
