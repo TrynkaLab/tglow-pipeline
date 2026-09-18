@@ -46,6 +46,7 @@ def main(args):
         qc_registration_pattern=args.qc_registration_pattern,
         qc_plate_format=args.qc_plate_format,
         qc_n_sample_registration=args.qc_n_sample_registration,
+        qc_min_cells_registration=args.qc_min_cells_registration,
         rg_params=rg_params,
         qc_debris_max_pct=args.qc_debris_max_pct,
         qc_debris_min_ratio=args.qc_debris_min_ratio,
@@ -76,7 +77,8 @@ if __name__ == "__main__":
     parser.add_argument("--qc_regcor", type=float, default=0.6)
     parser.add_argument("--qc_registration_pattern", default="registration_corr")
     parser.add_argument("--qc_plate_format", default="auto")
-    parser.add_argument("--qc_n_sample_registration", type=int, default=10)
+    parser.add_argument("--qc_n_sample_registration", type=int, default=10, help="Registration examples shown per group (worst/best aligning), so 10 gives 20 images")
+    parser.add_argument("--qc_min_cells_registration", type=int, default=10, help="Minimum segmented cells for a field to be eligible as a registration example")
 
     # Tab 7: debris
     parser.add_argument("--qc_debris_max_pct", type=float, default=10.0, help="Max ch<N>__debris_percentage for an image to count as passed")

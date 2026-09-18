@@ -528,7 +528,12 @@
         "qc_n_sample_registration": {
           "type": "integer",
           "default": 10,
-          "description": "Number of randomly sampled registration images shown (click-through) in Tab 2"
+          "description": "Number of registration images shown (click-through) in Tab 2, PER GROUP - Tab 2 shows the worst- and best-aligning fields separately, so 10 means 20 images. Fields are ranked by the percentage of their cells whose registration correlation clears sc_registration_thresh, so the examples are the actual extremes rather than a random sample."
+        },
+        "qc_min_cells_registration": {
+          "type": "integer",
+          "default": 10,
+          "description": "Minimum segmented cells a field needs before it is eligible as a Tab 2 registration example. A field with 3 cells, one of which aligns, scores 33% and would otherwise crowd the worst-aligning list with sparse fields rather than genuine misalignment."
         },
         "qc_n_sample_decon": {
           "type": "integer",

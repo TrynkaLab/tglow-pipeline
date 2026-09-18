@@ -1267,8 +1267,8 @@ def measure_well(
     )
 
     if output_format == "parquet":
-        object_features.to_parquet(os.path.join(well_output_dir, "object_features.parquet"), index=False)
-        image_features.to_parquet(os.path.join(well_output_dir, "image_features.parquet"), index=False)
+        object_features.to_parquet(os.path.join(well_output_dir, "object_features.parquet"), index=False, compression='zstd')
+        image_features.to_parquet(os.path.join(well_output_dir, "image_features.parquet"), index=False, compression='zstd')
 
     elif output_format == "csv":
         object_features.to_csv(os.path.join(well_output_dir, "object_features.csv"), index=False)
