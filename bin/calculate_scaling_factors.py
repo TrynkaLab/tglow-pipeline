@@ -19,10 +19,24 @@ import pandas as pd
 from tglow.utils.tglow_utils import sigmoid_params
 from tglow.qc.registration import filter_registration_correlation
 from tglow.qc.io import load_measurements
+from tglow.qc.warning_log import WarningLog
 
 logging.basicConfig(format='%(asctime)s %(message)s')
 log = logging.getLogger(__name__)
 log.setLevel(logging.DEBUG)
+
+
+def _warn(warnings, message, category="general", channel=None):
+    """Route a warning through the WarningLog when one is in play, else just log it.
+
+    Keeps every function below usable standalone (tests, a REPL) without having to
+    construct a WarningLog first - the logging behavior is identical either way, the
+    WarningLog just additionally records it for scaling_warnings.tsv.
+    """
+    if warnings is None:
+        log.warning(message)
+    else:
+        warnings.warn(message, category=category, channel=channel)
 
 REQUIRED_CHANNEL_MAP_COLS = [
     "channel",
@@ -327,7 +341,7 @@ def apply_skip_plate_offsets(scaling_index, channel_map):
     return scaling_index
 
 
-def compute_plate_offsets(scaling_index, channel_map, cell_df, controls, plate_col):
+def compute_plate_offsets(scaling_index, channel_map, cell_df, controls, plate_col, warnings=None):
     """Per channel: plate offsets from control-cell means (R lines 173-224).
 
     controls is the raw <plate> <well> <control_type> dataframe (or None) -
@@ -350,7 +364,8 @@ def compute_plate_offsets(scaling_index, channel_map, cell_df, controls, plate_c
         controls_merged = controls_for(control_population)
 
         if controls_merged.empty and controls is not None and not pd.isna(control_population):
-            log.warning(f"channel {channel}: no control wells match control_population pattern '{control_population}'")
+            _warn(warnings, f"channel {channel}: no control wells match control_population pattern '{control_population}'",
+                  category="no_control_wells", channel=channel)
 
         values = get_feature_series(cell_df, feature)
         cur_df = pd.DataFrame({
@@ -413,7 +428,8 @@ def apply_skip_scaling(scaling_index, channel_map):
 
 
 def compute_sigmoid_params(scaling_index, channel_map, image_df, controls, plate_col, sigmoid_tol,
-                            skip_sigmoid=False, debris_min_ratio=2.0, debris_max_pct=10.0, skip_debris_removal=False):
+                            skip_sigmoid=False, debris_min_ratio=2.0, debris_max_pct=10.0, skip_debris_removal=False,
+                            warnings=None):
     """Per channel: fit sigmoid bias/slope from control-image lower/upper quantiles (R lines 236-292).
 
     The fitted bias/slope are in RAW intensity units, because that's what they
@@ -478,7 +494,8 @@ def compute_sigmoid_params(scaling_index, channel_map, image_df, controls, plate
         controls_merged = controls_for(control_population)
 
         if controls_merged.empty and controls is not None and not pd.isna(control_population):
-            log.warning(f"channel {channel}: no control wells match control_population pattern '{control_population}'")
+            _warn(warnings, f"channel {channel}: no control wells match control_population pattern '{control_population}'",
+                  category="no_control_wells", channel=channel)
 
         lower_values = resolve_image_feature(image_df, lower_feature, debris_min_ratio, debris_max_pct, skip_debris_removal)
         upper_values = resolve_image_feature(image_df, upper_feature, debris_min_ratio, debris_max_pct, skip_debris_removal)
@@ -525,7 +542,7 @@ def _sigmoid_source_name(ch_row):
     return None if text.lower() in UNSET_VALUES else text
 
 
-def apply_sigmoid_from_channel(scaling_index, channel_map, skip_sigmoid=False):
+def apply_sigmoid_from_channel(scaling_index, channel_map, skip_sigmoid=False, warnings=None):
     """Copy another channel's fitted sigmoid onto every channel setting sigmoid_from_channel.
 
     sigmoid_from_channel names another channel_map row by its `name` column.
@@ -597,19 +614,22 @@ def apply_sigmoid_from_channel(scaling_index, channel_map, skip_sigmoid=False):
         if copied:
             log.info(f"channel {channel}: using channel {source_channel} ('{source_name}') sigmoid on {copied} plate(s)")
         else:
-            log.warning(f"channel {channel}: sigmoid_from_channel='{source_name}' has no fitted sigmoid on any plate, nothing to copy")
+            _warn(warnings, f"channel {channel}: sigmoid_from_channel='{source_name}' has no fitted sigmoid on any plate, nothing to copy",
+                  category="sigmoid_source_unfitted", channel=channel)
 
     return scaling_index
 
 
-def fill_missing_sigmoid(scaling_index):
+def fill_missing_sigmoid(scaling_index, warnings=None):
     """Hotfix: fill missing sigmoid slope/bias with the channel's mean (R lines 294-307)."""
     missing_mask = scaling_index["sigmoid_slope"].isna()
 
     if missing_mask.any():
-        log.warning(
+        _warn(
+            warnings,
             "Not all plates have a scaling index, this can happen if plates miss control "
-            "samples. As a hack, setting to the mean of the plates"
+            "samples. As a hack, setting to the mean of the plates",
+            category="sigmoid_filled_from_mean",
         )
         for channel in scaling_index.loc[missing_mask, "channel"].unique():
             channel_mask = scaling_index["channel"] == channel
@@ -681,6 +701,10 @@ def main():
     parser.add_argument("--registration_feature_pattern", default="registration_corr", help="Substring used to find per-channel-pair registration correlation columns in object_features")
     args = parser.parse_args()
 
+    # Collected alongside the normal logging and written to scaling_warnings.tsv, so the
+    # QC report can surface them next to the factors instead of them dying in .command.err.
+    warnings = WarningLog("calculate_scaling_factors")
+
     cell_df = load_measurements(args.input, "object_features")
     image_df = load_measurements(args.input, "image_features")
 
@@ -710,21 +734,23 @@ def main():
 
     # Each channel's control_population picks its own subset of control wells
     # from `controls` (blank population means every control well counts).
-    scaling_index = compute_plate_offsets(scaling_index, channel_map, cell_df, controls, args.plate_col)
+    scaling_index = compute_plate_offsets(scaling_index, channel_map, cell_df, controls, args.plate_col, warnings)
     scaling_index = apply_skip_scaling(scaling_index, channel_map)
 
     scaling_index = compute_sigmoid_params(scaling_index, channel_map, image_df, controls, args.plate_col, args.sigmoid_tol,
-                                            args.skip_sigmoid, args.debris_min_ratio, args.debris_max_pct, args.skip_debris_removal)
+                                            args.skip_sigmoid, args.debris_min_ratio, args.debris_max_pct, args.skip_debris_removal,
+                                            warnings)
 
     # Before fill_missing_sigmoid, so a borrowing channel inherits its source's exact
     # per-plate NaN pattern and the mean-fill hotfix below then treats the two identically
     # (same channel mean), rather than warning about a channel that was never fitted.
-    scaling_index = apply_sigmoid_from_channel(scaling_index, channel_map, args.skip_sigmoid)
+    scaling_index = apply_sigmoid_from_channel(scaling_index, channel_map, args.skip_sigmoid, warnings)
 
-    scaling_index = fill_missing_sigmoid(scaling_index)
+    scaling_index = fill_missing_sigmoid(scaling_index, warnings)
     scaling_index = compute_channel_medians(scaling_index)
 
     write_outputs(scaling_index, args.output)
+    warnings.write(f"{args.output}/scaling_warnings.tsv")
     log.info("Done")
 
 

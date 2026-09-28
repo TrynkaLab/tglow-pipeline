@@ -67,6 +67,7 @@ process calculate_scaling_factors {
         path "sigmoid_bias.txt", emit: scaling_bias
         path "sigmoid_slope.txt", emit: scaling_slope
         path "scaling_index.tsv", emit: scaling_index
+        path "scaling_warnings.tsv", emit: scaling_warnings
     script:
         cmd =
         """
@@ -105,6 +106,60 @@ process calculate_scaling_factors {
         touch sigmoid_bias.txt
         touch sigmoid_slope.txt
         touch scaling_index.tsv
+        touch scaling_warnings.tsv
+        """
+}
+
+
+// Pool this batch's scaling_index.tsv with one or more previous batches' and recompute the
+// scaling factors over the combined plate set, so the output dynamic range is comparable
+// across batches. Produces a drop-in replacement for calculate_scaling_factors' own
+// scaling_factors.txt - see scaling_reference_plan.md for the derivation.
+process consensus_scaling_factors {
+    label params.sc_label
+
+    conda params.rn_conda_env
+    container params.rn_container
+
+    publishDir "$params.rn_publish_dir/rr__scaling/consensus"
+
+    input:
+        // The current index is staged under its own name because this process also DECLARES
+        // scaling_index.tsv as an output; the references are numbered (ref1.tsv, ref2.tsv, ...)
+        // because every one of them is really called scaling_index.tsv too and would otherwise
+        // collide. Provenance survives the renaming - each file carries its own ref_plate column.
+        path current_index, stageAs: "current_scaling_index.tsv"
+        path reference_indices, stageAs: "ref*.tsv"
+        // Passed through unchanged so rr__scaling/consensus is a complete, self-contained
+        // replacement set: the sigmoid is fit in raw intensity units and is independent of
+        // scale_factor, so pooling never invalidates it.
+        path sigmoid_bias, stageAs: "in_sigmoid_bias.txt"
+        path sigmoid_slope, stageAs: "in_sigmoid_slope.txt"
+    output:
+        path "scaling_factors.txt", emit: scaling_factors
+        path "scaling_index.tsv", emit: scaling_index
+        path "consensus_diagnostics.tsv", emit: diagnostics
+        path "scaling_warnings.tsv", emit: scaling_warnings
+        path "sigmoid_bias.txt", emit: scaling_bias
+        path "sigmoid_slope.txt", emit: scaling_slope
+    script:
+        """
+        consensus_scaling_factors.py \
+        --current $current_index \
+        --references $reference_indices \
+        --output ./
+
+        cp $sigmoid_bias sigmoid_bias.txt
+        cp $sigmoid_slope sigmoid_slope.txt
+        """
+    stub:
+        """
+        touch scaling_factors.txt
+        touch scaling_index.tsv
+        touch consensus_diagnostics.tsv
+        touch scaling_warnings.tsv
+        touch sigmoid_bias.txt
+        touch sigmoid_slope.txt
         """
 }
 

@@ -44,6 +44,10 @@ workflow estimate_scaling_factors {
         // never produces it.
         scaling_index_channel = Channel.value(file("NO_SCALING_INDEX"))
 
+        // Likewise for scaling_warnings.tsv - an empty list means "no warnings panel",
+        // which is the right rendering for a run that never derived factors at all.
+        scaling_warnings_channel = Channel.value([])
+
         // Autoscale derives factors (and sigmoid bias/slope) from the measured intensities.
         // sc_channel_map/sc_control_list are both optional - when absent, calculate_scaling_factors
         // (via processes/scaling.nf) falls back to dynamic-range-only scaling from sc_autoscale_q1/q2.
@@ -63,6 +67,7 @@ workflow estimate_scaling_factors {
             // fan out to every per-well rescale task.
             scaling_channel = calc_out.scaling_factors
             scaling_index_channel = calc_out.scaling_index
+            scaling_warnings_channel = calc_out.scaling_warnings
 
             // Autoscale fits its own sigmoid bias/slope from the control images - use those
             // unless the user explicitly supplied manual overrides
@@ -76,4 +81,5 @@ workflow estimate_scaling_factors {
         slope_file=slope_channel
         bias_file=bias_channel
         scaling_index_file=scaling_index_channel
+        scaling_warnings_file=scaling_warnings_channel
 }

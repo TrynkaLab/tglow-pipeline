@@ -220,6 +220,10 @@ process qc_render_report {
         val show_scaling
         val sc_params_json
         path scaling_index
+        // scaling_warnings.tsv from calculate_scaling_factors and (when it ran)
+        // consensus_scaling_factors. Numbered to dodge the shared basename; an empty
+        // list stages nothing and the glob below then expands to no files.
+        path scaling_warnings, stageAs: "scaling_warnings/warn*.tsv"
         path debris_pngs, stageAs: "debris_samples/*"
         val pipeline_version
     output:
@@ -227,6 +231,9 @@ process qc_render_report {
     script:
         decon_flag = show_decon ? "--show_decon" : ""
         scaling_flag = show_scaling ? "--show_scaling" : ""
+        // Passing the flag with no values is meaningful: it draws the panel saying nothing
+        // was raised. Omitting it entirely draws no panel at all.
+        warnings_flag = scaling_warnings ? "--scaling_warnings scaling_warnings/*.tsv" : ""
         """
         render_qc_report.py \
         --measurements_dir measurements \
@@ -254,6 +261,7 @@ process qc_render_report {
         ${scaling_flag} \
         --scaling_index ${scaling_index} \
         --sc_params '${sc_params_json}' \
+        ${warnings_flag} \
         --debris_samples_dir debris_samples
         """
     stub:

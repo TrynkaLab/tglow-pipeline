@@ -425,6 +425,17 @@
           "default": false,
           "description": "Overrides the debris-removal feature selection (see sc_debris_max_pct/sc_debris_min_ratio): always use the bare (non-debris-removed) image feature for sigmoid fitting, even on images whose debris QC passes."
         },
+        "sc_reference_scaling_index": {
+          "type": "string",
+          "description": "One or more previous batches' scaling_index.tsv (comma separated, same convention as rn_manifest_well). When set, consensus_scaling_factors pools them with this batch's own index and recomputes the scaling factors over the combined plate set, making the output dynamic range comparable across batches. The pooled recompute reproduces exactly what a single run over all the pooled plates would have produced - it is NOT an average of the per-batch factors, which would be meaningless, since each batch's base_scale carries its own plate-offset anchor (base_scale = m * k, where m is that batch's dimmest control mean and k its saturation per unit control brightness). The current batch always participates in the pool, so the factors can only grow to accommodate it and nothing clips; a warning is raised when this batch is the one setting the scale, i.e. it is brighter per unit control than every reference. Outputs land in rr__scaling/consensus (scaling_index.tsv, scaling_factors.txt, consensus_diagnostics.tsv, scaling_warnings.tsv, plus pass-through sigmoid files) and supersede those in rr__scaling. Requires sc_autoscale.",
+          "format": "file-path",
+          "mimetype": "text/tab-separated-values"
+        },
+        "rn_stop_after_scaling_factors": {
+          "type": "boolean",
+          "default": false,
+          "description": "Stop the run once the scaling factors exist. Skips rescale, cellcrops and cellprofiler - the storage and compute heavy steps - but still finalizes the unscaled images, measures them, derives the scaling factors and renders the full QC report, including Tab 6 (scaling factors) and the debris/decon sample images, all of which read the unscaled images anyway. Intended for the two-step cross-batch workflow: run each batch with this set to characterise it cheaply, then re-run with sc_reference_scaling_index pointing at the other batches' indices. Requires sc_autoscale, and cannot be combined with sc_scale_in_finalize (which scales inside finalize, leaving no unscaled images to measure)."
+        },
         "sc_debris_max_pct": {
           "type": "number",
           "default": 10.0,

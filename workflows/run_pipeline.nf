@@ -234,7 +234,9 @@ workflow run_pipeline {
                         params.rn_manifest_registration,
                         params.rn_publish_dir,
                         params.sc_control_list,
-                        params.sc_channel_map)
+                        params.sc_channel_map,
+                        params.sc_reference_scaling_index,
+                        params.rn_stop_after_scaling_factors)
 
             finalize_images_and_masks = finalize_images.out.finalize_images_and_masks
         } else if (params.cpr_run) {
@@ -260,7 +262,11 @@ workflow run_pipeline {
         //------------------------------------------------------------
         //                       Cellprofiler
         //------------------------------------------------------------
-        if (params.cpr_run) {
+        // rn_stop_after_scaling_factors stops the run once the scaling factors exist, so there
+        // are no scaled images for cellprofiler to read (and producing them is exactly the cost
+        // this flag exists to avoid). The QC report below is unaffected - it reads the unscaled
+        // images throughout.
+        if (params.cpr_run && !asBoolean(params.rn_stop_after_scaling_factors)) {
             // Construct the pipeline channel
             if (params.rn_max_project || params.rn_hybrid) {
                 cpr_pipeline = Channel.fromPath(params.cpr_pipeline_2d).first()
@@ -288,7 +294,7 @@ workflow run_pipeline {
             // and one image-level parquet file (requires cpr_no_zip=false, enforced
             // in checks.nf - see processes/concat_cellprofiler.nf)
             //------------------------------------------------------------
-            if (asBoolean(params.cpr_run_concat)) {
+            if (params.cpr_run_concat) {
                 cellprofiler_by_plate = cellprofiler_out.features
                     .map { well, zip -> tuple(well.plate, zip) }
                     .combine(plate_well_counts, by: 0)
@@ -319,6 +325,7 @@ workflow run_pipeline {
                 decon_out,
                 registration_out,
                 finalize_images.out.scaling_index_file,
+                finalize_images.out.scaling_warnings,
                 finalize_images.out.measured_images_and_masks,
             )
         }

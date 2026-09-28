@@ -60,6 +60,9 @@ def main(args):
         show_scaling=args.show_scaling,
         scaling_index_path=resolve_optional(args.scaling_index),
         sc_params=sc_params,
+        # None (not passed at all) renders no warnings panel; an empty list renders the
+        # panel saying nothing was raised - see build_scaling_tab's warnings_checked.
+        scaling_warnings_paths=[p for p in (args.scaling_warnings or []) if resolve_optional(p)] if args.scaling_warnings else None,
         debris_samples_dir=resolve_optional(args.debris_samples_dir),
         pipeline_version=args.pipeline_version,
     )
@@ -105,6 +108,7 @@ if __name__ == "__main__":
     parser.add_argument("--show_scaling", action="store_true", default=False)
     parser.add_argument("--scaling_index", default=None, help="scaling_index.tsv path")
     parser.add_argument("--sc_params", default=None, help="JSON dict of sc_* param values, for the Tab 6 settings sidebar")
+    parser.add_argument("--scaling_warnings", nargs="*", default=None, help="scaling_warnings.tsv file(s) written by calculate_scaling_factors/consensus_scaling_factors, shown as a warnings panel in Tab 6")
 
     args = parser.parse_args()
     main(args)

@@ -400,3 +400,36 @@ def formatValidationErrors(String label, List errors) {
     def lines = errors.collect { "  ${it}" }.join('\n')
     return "${label} has ${errors.size()} problem(s):\n${lines}"
 }
+
+
+// Reference scaling index (sc_reference_scaling_index) - a previous batch's
+// scaling_index.tsv, pooled with this batch's own by consensus_scaling_factors.
+// Only the columns the pooled recompute actually reads are required:
+// - channel / ref_plate: the join key and the plate identity
+// - max_scale_plate: the per-plate saturation point, the numerator of k
+// plate_feature_mean is deliberately NOT required - it is absent for a
+// dynamic-range-only run, which pools perfectly well (offsets stay at 1.0).
+// Checked here rather than in the script so a typo'd path or a truncated file
+// fails at submission instead of after every plate has been measured.
+def validateScalingIndexContent(path) {
+    def REQUIRED_COLUMNS = ["channel", "ref_plate", "max_scale_plate"] as Set
+
+    def errors = []
+    def lines = new File(path.toString()).readLines()
+    if (lines.isEmpty()) {
+        return ["file is empty"]
+    }
+
+    def header = lines[0].split('\t', -1)*.trim()
+    def missing = REQUIRED_COLUMNS - (header as Set)
+    if (missing) {
+        return ["header is missing required column(s): ${missing} - this should be a scaling_index.tsv " +
+                "produced by calculate_scaling_factors or consensus_scaling_factors".toString()]
+    }
+
+    if (lines.size() < 2) {
+        errors << "has a header but no data rows"
+    }
+
+    return errors
+}

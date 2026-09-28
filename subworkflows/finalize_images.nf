@@ -2,7 +2,7 @@
 
 include { finalize; rescale; index_cellcrops; index_cellcrops_csv; cellcrops } from '../processes/finalize.nf'
 include { measure_intensity; stage_as_plate } from '../processes/intensity.nf'
-include { update_channel_map } from '../processes/scaling.nf'
+include { update_channel_map; consensus_scaling_factors } from '../processes/scaling.nf'
 include { index_images as index_unscaled; index_images as index_scaled } from '../processes/staging.nf'
 include { estimate_scaling_factors } from './scaling_factors.nf'
 include { asBoolean } from '../lib/utils.nf'
@@ -84,6 +84,11 @@ workflow finalize_images {
         // (only used when sc_autoscale is true)
         sc_control_list
         sc_channel_map
+        // Comma-separated previous batches' scaling_index.tsv, or null. When set, the factors
+        // estimated above are superseded by consensus_scaling_factors' pooled recompute.
+        sc_reference_scaling_index
+        // Stop once the factors exist: skip rescale/cellcrops (and, at the caller, cellprofiler)
+        rn_stop_after_scaling_factors
 
     main:
 
@@ -184,6 +189,11 @@ workflow finalize_images {
         // sc_autoscale path - default to a placeholder, overridden below if it runs.
         scaling_index_file = Channel.value(file("NO_SCALING_INDEX"))
 
+        // scaling_warnings.tsv only exists on the autoscale path, same as scaling_index.tsv.
+        // An empty list (rather than a sentinel) means render_qc_report is simply not given
+        // --scaling_warnings, so no warnings panel is drawn - see qc_report.nf.
+        scaling_warnings = Channel.value([])
+
         if (!sc_scale_in_finalize && run_scaling) {
             if (sc_autoscale) {
                 // Auto scaling: aggregate per-well parquet output into one directory per
@@ -221,6 +231,31 @@ workflow finalize_images {
                 slope_file = estimate_scaling_factors.out.slope_file
                 bias_file = estimate_scaling_factors.out.bias_file
                 scaling_index_file = estimate_scaling_factors.out.scaling_index_file
+                scaling_warnings = estimate_scaling_factors.out.scaling_warnings_file
+
+                // Cross-batch consensus: pool this batch's index with the reference batches'
+                // and recompute over the combined plate set. Everything downstream is
+                // unchanged - only the source of scaling_file/scaling_index_file moves.
+                if (sc_reference_scaling_index != null) {
+                    reference_indices = Channel.value(
+                        sc_reference_scaling_index.toString().split(',').collect{ file(it.trim()) }
+                    )
+
+                    consensus_out = consensus_scaling_factors(
+                        scaling_index_file,
+                        reference_indices,
+                        bias_file,
+                        slope_file
+                    )
+
+                    scaling_file = consensus_out.scaling_factors
+                    scaling_index_file = consensus_out.scaling_index
+                    slope_file = consensus_out.scaling_slope
+                    bias_file = consensus_out.scaling_bias
+                    // Both files are surfaced in the QC report - the local warnings explain how
+                    // this batch's own factors were derived, the consensus ones how they moved.
+                    scaling_warnings = scaling_warnings.concat(consensus_out.scaling_warnings).collect()
+                }
             } else if (sc_manualscale != null){
                 // Manual scaling
                 scaling_file = file(sc_manualscale)
@@ -228,20 +263,30 @@ workflow finalize_images {
                 bias_file = (sc_scale_bias != null)  ? file(sc_scale_bias)  : file("NO_BIAS")
             } 
             
-            // Rescale the existing cached processed images
-            rescale_out = rescale(finalize_out.processed_output, scaling_file, slope_file, bias_file)
+            if (asBoolean(rn_stop_after_scaling_factors)) {
+                // Two-step cross-batch workflow: the factors (and the QC report built from the
+                // unscaled images) are the deliverable for this run, so stop before the
+                // storage/compute heavy scaled output. images_out falls back to the unscaled
+                // images so finalize_images_and_masks still emits a valid channel - its only
+                // consumers (cellcrops below, cellprofiler at the caller) are skipped too.
+                log.info("rn_stop_after_scaling_factors is set - skipping rescale, cellcrops and cellprofiler")
+                images_out = finalize_out.processed_output
+            } else {
+                // Rescale the existing cached processed images
+                rescale_out = rescale(finalize_out.processed_output, scaling_file, slope_file, bias_file)
 
-            // rescale always writes to rr__processed_images/scaled - index it separately
-            // from the unscaled output indexed above. See buildPlateFingerprint above
-            // for why previous_completed carries a content fingerprint instead of a
-            // throwaway barrier value.
-            rescale_fp = buildPlateFingerprint(rescale_out.processed_output)
-            index_scaled(rescale_fp.fingerprint,
-                            "rr__processed_images/scaled",
-                            file(rn_publish_dir + "/rr__processed_images/scaled"),
-                            rescale_fp.plate)
-                            
-            images_out = rescale_out.processed_output
+                // rescale always writes to rr__processed_images/scaled - index it separately
+                // from the unscaled output indexed above. See buildPlateFingerprint above
+                // for why previous_completed carries a content fingerprint instead of a
+                // throwaway barrier value.
+                rescale_fp = buildPlateFingerprint(rescale_out.processed_output)
+                index_scaled(rescale_fp.fingerprint,
+                                "rr__processed_images/scaled",
+                                file(rn_publish_dir + "/rr__processed_images/scaled"),
+                                rescale_fp.plate)
+
+                images_out = rescale_out.processed_output
+            }
         } else {
             // Already wrote the final scaled images directly above - no unscaled artifact
             // exists to measure or estimate factors from, and no rescale is needed
@@ -266,7 +311,9 @@ workflow finalize_images {
         // the number shown next to it.
         measured_images_and_masks = finalize_out.processed_output.join(finalize_out.mask_output, by: 0)
 
-        if (rn_make_cellcrops) {
+        // Skipped wholesale under rn_stop_after_scaling_factors - cellcrops are built from the
+        // final scaled images, which this run deliberately never produces.
+        if (rn_make_cellcrops && !asBoolean(rn_stop_after_scaling_factors)) {
             if (rn_manifest_registration != null) {
                 // If we are registering cycles, we need to update the manifest to reflect the new channel indices
                 // This is used to calculate the cycle correlations
@@ -331,4 +378,5 @@ workflow finalize_images {
         measured_images_and_masks = measured_images_and_masks
         measurements = measure_intensity.out.measurements
         scaling_index_file = scaling_index_file
+        scaling_warnings = scaling_warnings
 }

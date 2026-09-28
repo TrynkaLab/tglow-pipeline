@@ -26,6 +26,7 @@ workflow qc_report {
         decon_out                     // tuple(well, manifest, path) from deconvolute, or Channel.empty() if !dc_run
         registration_out              // tuple(well, RegistrationRecord, path) from register, or Channel.empty() if !has_registration
         scaling_index_file            // estimate_scaling_factors.out.scaling_index_file (real file, or NO_SCALING_INDEX)
+        scaling_warnings               // list of scaling_warnings.tsv (possibly empty)
         measured_images_and_masks      // tuple(well, images, masks) - finalize_images.out.measured_images_and_masks
                                        // (the exact images measure_intensity measured, NOT necessarily the final
                                        // rescaled images - see finalize_images.nf's comment on that emit)
@@ -236,6 +237,7 @@ workflow qc_report {
             show_scaling,
             sc_params_json,
             scaling_index_file,
+            scaling_warnings,
             debris_images,
             workflow.manifest.version ?: "unknown",
         )

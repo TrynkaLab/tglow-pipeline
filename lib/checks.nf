@@ -1,4 +1,4 @@
-include { validateManifestContent; validateBlacklistContent; validateRegistrationManifestContent; validateControlListContent; validateChannelMapContent; validateChannelMapControlPopulations; formatValidationErrors } from './validateInputs.nf'
+include { validateManifestContent; validateBlacklistContent; validateRegistrationManifestContent; validateControlListContent; validateChannelMapContent; validateChannelMapControlPopulations; validateScalingIndexContent; formatValidationErrors } from './validateInputs.nf'
 include { asBoolean } from './utils.nf'
 
 // Sanity check the run parameters, erroring out early on invalid combinations
@@ -161,6 +161,39 @@ def checkParamsScaling(params) {
 
         if (!params.rn_cache_images) {
             error("Autoscaling is set to true, but image caching is disabled. Please set params.rn_cache_images=true")
+        }
+    }
+
+    // sc_reference_scaling_index pools previous batches' scaling_index.tsv with this batch's
+    // own, so there has to BE a this-batch index to pool - which only sc_autoscale produces.
+    if (params.sc_reference_scaling_index != null) {
+        if (!asBoolean(params.sc_autoscale)) {
+            error("sc_reference_scaling_index requires sc_autoscale - the consensus pools the reference indices with this batch's own scaling_index.tsv, which only autoscale produces")
+        }
+
+        params.sc_reference_scaling_index.toString().split(',').each { ref ->
+            def refFile = file(ref.trim())
+            if (!refFile.exists()) {
+                error("Specified sc_reference_scaling_index file does not exist or is not readable: ${ref.trim()}")
+            }
+
+            def refErrors = validateScalingIndexContent(refFile)
+            if (refErrors) {
+                error(formatValidationErrors("sc_reference_scaling_index (${refFile.name})", refErrors))
+            }
+        }
+    }
+
+    // rn_stop_after_scaling_factors stops once the factors exist - meaningless without
+    // autoscale (nothing is being derived), and incompatible with sc_scale_in_finalize
+    // (which scales inside finalize, so there is no unscaled artifact to measure).
+    if (asBoolean(params.rn_stop_after_scaling_factors)) {
+        if (!asBoolean(params.sc_autoscale)) {
+            error("rn_stop_after_scaling_factors requires sc_autoscale - there are no scaling factors being calculated to stop after")
+        }
+
+        if (asBoolean(params.sc_scale_in_finalize)) {
+            error("rn_stop_after_scaling_factors cannot be combined with sc_scale_in_finalize - finalize would already have applied scaling, leaving no unscaled images to measure or a separate rescale pass to skip")
         }
     }
 

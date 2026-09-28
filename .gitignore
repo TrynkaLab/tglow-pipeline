@@ -18,3 +18,4 @@ clean_nextflow.sh
 *.zip
 qc_report.md
 bin/__pycache__/**
+scaling_reference_plan.md
