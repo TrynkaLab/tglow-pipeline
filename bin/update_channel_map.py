@@ -28,7 +28,9 @@ inclusive/exclusive channel demultiplexed from masking channel 3. A `cycle`
 column says which imaging cycle each row's channel number belongs to - 1 is
 the reference cycle, 2 the first merged query cycle, and so on, matching
 channel_indices.tsv's own `cycle` column. An optional `measure_in` column
-(`cell` or `nucleus`, default `cell`) drives --intensity-mask.
+(`cell` or `nucleus`, default `cell`) drives --intensity-mask; blank or an
+UNSET_VALUES sentinel means `cell`, so a channel that is neither measured nor
+scaled can be written as "none" straight across the row.
 
 The four *_feature columns name just the measured statistic (`max`,
 `background_mean`, ...). Since measure_intensity writes its measurements as
@@ -293,7 +295,16 @@ def load_channel_map(path):
 
     if "measure_in" not in channel_map.columns:
         channel_map["measure_in"] = "cell"
-    channel_map["measure_in"] = channel_map["measure_in"].fillna("cell").str.strip().str.lower()
+
+    # Goes through is_unset rather than a bare fillna so the UNSET_VALUES sentinels are
+    # honored here too, like every other optional column. A channel that isn't measured or
+    # scaled at all is naturally written as "none" straight across the row, and a literal
+    # "none" is not NaN - it would survive fillna and then fail the cell/nucleus check
+    # below. Unset means the default, "cell": measure_in only picks which mask the pixels
+    # are averaged over, so there is no meaningful "no mask" option to map "none" onto.
+    channel_map["measure_in"] = [
+        "cell" if is_unset(v) else str(v).strip().lower() for v in channel_map["measure_in"]
+    ]
 
     invalid_measure_in = sorted(set(channel_map["measure_in"]) - {"cell", "nucleus"})
     if invalid_measure_in:

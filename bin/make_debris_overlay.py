@@ -114,7 +114,7 @@ if __name__ == "__main__":
     parser.add_argument("--plate", required=True)
     parser.add_argument("--well", required=True)
     parser.add_argument("--field", required=True)
-    parser.add_argument("--sample_class", required=True, help="Debris classification this sample belongs to ('no_debris', 'uncertain' or 'debris'), embedded verbatim in the output filename and shown space-separated in the plot title")
+    parser.add_argument("--sample_class", required=True, help="Debris classification this sample belongs to ('no_debris', 'unusually_high_debris' or 'debris'), embedded verbatim in the output filename and shown space-separated in the plot title")
     parser.add_argument("--debris_percentage", required=True, help="Measured debris percentage, embedded in the output filename/title")
     parser.add_argument("--threshold_ratio", required=True, help="Measured threshold/mean ratio, embedded in the output filename/title")
     parser.add_argument("--output", required=True, help="Output directory")

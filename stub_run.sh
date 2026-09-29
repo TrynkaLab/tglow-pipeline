@@ -65,6 +65,11 @@ printf 'reference_plate\treference_channel\tquery_plates\tquery_channels\nPLATE1
 # CellProfiler pipeline: only needs to exist, cellprofiler runs its stub block.
 touch "$STUB_DIR/dummy.cppipe"
 
+# Blacklist one well so the stage workflow's blacklist filter is actually exercised.
+# B2 only exists in prepare_manifest's stub manifest, so run_pipeline (whose wells come
+# from results/images/*/manifest.tsv, well A1) is unaffected and keeps full coverage.
+printf 'PLATE1\tB2\n' > "$STUB_DIR/blacklist.tsv"
+
 # Local override config: the repo config enables conda globally and points at
 # environments under /software/teamtrynka which won't exist outside that HPC.
 cat > "$STUB_DIR/stub.config" <<'EOF'
@@ -95,6 +100,7 @@ nextflow run "$SCRIPT_DIR/main.nf" \
     --workflow "$WORKFLOW" \
     --rn_skip_checks true \
     --rn_manifest "$STUB_DIR/manifest.tsv" \
+    --rn_blacklist "$STUB_DIR/blacklist.tsv" \
     --rn_publish_dir "$STUB_DIR/results" \
     --rn_image_dir "$STUB_DIR/results/images" \
     --rn_decon_dir "$STUB_DIR/results/decon" \

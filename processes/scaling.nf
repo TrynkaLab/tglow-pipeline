@@ -81,6 +81,8 @@ process calculate_scaling_factors {
         --uint_max $params.sc_uint_max \
         --debris_min_ratio $params.sc_debris_min_ratio \
         --debris_max_pct $params.sc_debris_max_pct \
+        --offset_mode $params.sc_offset_mode \
+        --min_cells_per_well $params.sc_offset_min_cells_per_well \
         """
 
         if (channel_map.name != "NO_CHANNEL_MAP") {

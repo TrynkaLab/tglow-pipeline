@@ -40,9 +40,23 @@ log.setLevel(logging.DEBUG)
 # Columns every input scaling_index.tsv must carry for the pooled recompute to be possible.
 REQUIRED_COLS = ["channel", "ref_plate", "max_scale_plate"]
 
-# channel_map columns that must agree between sources for a channel: k is a ratio of two
-# measured features, so mixing sources that measured different features is not comparable.
-FEATURE_COLS = ["dynamic_range_feature", "plate_offset_feature"]
+# channel_map columns that must agree between sources for a channel (see
+# validate_map_coherence). Only the ones that actually change what gets pooled are listed:
+# - dynamic_range_feature decides whether max_scale_plate is a measurement or the 1.0
+#   "not scaled" placeholder
+# - plate_offset_feature decides whether plate_feature_mean exists at all
+# - skip_plate_offsets is read across the pooled rows by channel_has_offsets, so one
+#   source setting it would drop every source's offsets for that channel
+# skip_scaling is deliberately absent: it only forces the final factor to 1.0 in the batch
+# that sets it, leaving that batch's measurements perfectly valid to pool. The sigmoid_*
+# columns are absent for the same reason - the sigmoid is carried over from the current
+# batch untouched and never pooled.
+FEATURE_COLS = ["dynamic_range_feature", "plate_offset_feature", "skip_plate_offsets"]
+
+# Stands in for "this channel_map left the column blank" when comparing sources, so that
+# set-in-one-batch/unset-in-another registers as the disagreement it is rather than being
+# dropped by a dropna().
+UNSET = "<unset>"
 
 # Copied unchanged from the current batch - the sigmoid is fit in raw intensity units and
 # is independent of scale_factor, so pooling does not touch it.
@@ -77,24 +91,82 @@ def load_scaling_index(path, source):
     return df
 
 
-def validate_features(pool, warnings):
-    """Hard-error when sources disagree on which feature a channel was measured from.
+def validate_map_coherence(pool):
+    """Hard-error unless every source describes each channel the same way.
 
-    k = max_scale_plate / plate_feature_mean is a ratio of two specific measured features;
-    pooling a channel whose sources measured different ones compares incomparable numbers.
+    Pooling is a claim that these batches are directly comparable, which only holds if the
+    channel_map behind each index agreed. Two ways it can fail, both rejected here:
+
+    - Different features. k = max_scale_plate / plate_feature_mean is a ratio of two
+      specific measured features, so sources that measured different ones are not
+      describing the same quantity.
+    - Scaled in one batch, not in another. calculate_scaling_factors writes
+      max_scale_plate=1.0 for a channel with no dynamic_range_feature - a "not scaled"
+      sentinel, not a saturation point, and larger than any real one (a quantile over
+      uint_max). Pooling it would let a batch that skipped the channel win the max and
+      silently unscale it everywhere.
+
+    Each source's value is compared with unset as its own state, since "set here, blank
+    there" is exactly the disagreement a dropna() would hide. Within one source every plate
+    row of a channel carries the same channel_map value, so first() is representative.
     """
     for channel, rows in pool.groupby("channel"):
         for col in FEATURE_COLS:
             if col not in rows.columns:
                 continue
 
-            values = rows[col].dropna().unique()
-            if len(values) > 1:
-                by_source = rows.groupby("source")[col].first().to_dict()
+            by_source = rows.groupby("source")[col].first()
+
+            if col.startswith("skip_"):
+                normed = by_source.map(_to_bool).astype(str)
+            else:
+                normed = by_source.where(by_source.notna(), UNSET).astype(str)
+
+            if normed.nunique() > 1:
                 raise ValueError(
-                    f"channel {channel}: sources disagree on {col} ({by_source}) - "
-                    f"the pooled scale is only meaningful when every batch measured the same feature"
+                    f"channel {channel}: sources disagree on {col} ({normed.to_dict()}) - these "
+                    f"indices were produced by different channel_maps and are not comparable. "
+                    f"Pool only batches whose channel_map agrees, or recompute them all with the "
+                    f"same map"
                 )
+
+
+def validate_offset_mode(pool, warnings):
+    """Hard-error when sources disagree on how their plate means were estimated.
+
+    offset_mode is run-level (calculate_scaling_factors --offset_mode): "well" takes a
+    two-stage mean over control wells, "cell" pools every control cell. The two produce
+    systematically different plate_feature_mean values on the same data, so k values
+    derived under different modes are not comparable and must not be pooled.
+
+    An index written before offset_mode existed has no such column; that is warned about
+    rather than rejected, since there is nothing to compare it against - but it does mean
+    the pool cannot be verified.
+    """
+    if "offset_mode" not in pool.columns:
+        warnings.warn(
+            "no offset_mode column in any index - these were written before the plate-mean "
+            "estimator was recorded, so it cannot be verified that they were pooled consistently",
+            category="offset_mode_unknown",
+        )
+        return
+
+    modes = pool["offset_mode"].dropna().unique()
+    if len(modes) > 1:
+        by_source = pool.dropna(subset=["offset_mode"]).groupby("source")["offset_mode"].first().to_dict()
+        raise ValueError(
+            f"sources disagree on offset_mode ({by_source}) - plate means estimated per-well and "
+            f"per-cell are not comparable, so these indices cannot be pooled. Recompute them all "
+            f"with the same sc_offset_mode"
+        )
+
+    missing = sorted(set(pool["source"]) - set(pool.dropna(subset=["offset_mode"])["source"]))
+    if missing:
+        warnings.warn(
+            f"source(s) {missing} have no offset_mode recorded (written before it was tracked) - "
+            f"assuming they match the rest ('{modes[0]}'), which cannot be verified",
+            category="offset_mode_unknown",
+        )
 
 
 def channel_has_offsets(rows):
@@ -119,6 +191,9 @@ def compute_channel_consensus(rows, warnings):
     m_overall cancels out of scale_factor entirely (base_scale * plate_feature_mean/m ==
     k * plate_feature_mean) and is retained only so the reported base_scale/plate_offset
     split stays exact and comparable across batches.
+
+    Every pooled row is a real measurement: validate_map_coherence has already rejected any
+    pool mixing a channel that one batch scaled and another did not.
     """
     channel = rows["channel"].iloc[0]
     has_offsets = channel_has_offsets(rows)
@@ -165,7 +240,8 @@ def build_consensus(current, references, warnings):
     are not being rescaled here.
     """
     pool = pd.concat([current] + references, ignore_index=True)
-    validate_features(pool, warnings)
+    validate_map_coherence(pool)
+    validate_offset_mode(pool, warnings)
 
     out = current.copy()
     out["base_scale_local"] = out.get("base_scale", np.nan)

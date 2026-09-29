@@ -107,7 +107,7 @@ process qc_decon_samples {
 
 
 // Picks the top qc_n_sample_debris highest-debris images per (channel, class) -
-// "uncertain" and "debris", the same 3-way classification Tab 7's summary
+// "unusually_high_debris" and "debris", the same 3-way classification Tab 7's summary
 // table uses (see tab_debris.py) - from image_features, for Tab 7's clickable
 // example viewers. See select_debris_samples.py.
 process qc_select_debris_samples {
@@ -267,5 +267,51 @@ process qc_render_report {
     stub:
         """
         touch qc_report.html
+        """
+}
+
+
+// Per-well QC table (rr__qc/well_qc.tsv) - the machine-readable companion to the QC
+// report's plots, so a downstream analysis can filter wells without parsing the HTML.
+process qc_well_table {
+    label params.qc_label
+
+    conda params.rn_conda_env
+    container params.rn_container
+
+    publishDir "$params.rn_publish_dir/rr__qc"
+
+    input:
+        path plate_dirs, stageAs: "measurements/*"
+        path blacklist_file
+    output:
+        path "well_qc.tsv"
+    script:
+        cmd =
+        """
+        build_well_qc.py \
+        --input measurements \
+        --output well_qc.tsv \
+        --min_cells_per_well $params.qc_min_cells_per_well \
+        --min_pct_registered $params.qc_min_pct_registered \
+        --registration_threshold $params.sc_registration_thresh \
+        --registration_feature_pattern $params.sc_registration_pattern \
+        --min_signal_ratio $params.qc_min_signal_ratio \
+        --max_pct_low_signal $params.qc_max_pct_low_signal \
+        --signal_stat $params.qc_signal_stat \
+        """
+
+        if (blacklist_file.name != "NO_BLACKLIST") {
+            cmd += " --blacklist $blacklist_file"
+        }
+
+        if (params.qc_intensity_skip_channels != null) {
+            cmd += " --skip_channels $params.qc_intensity_skip_channels"
+        }
+
+        cmd
+    stub:
+        """
+        touch well_qc.tsv
         """
 }

@@ -164,6 +164,16 @@ def checkParamsScaling(params) {
         }
     }
 
+    // sc_offset_mode picks the plate-mean estimator - anything else would silently fall
+    // through argparse's choices= and fail the task rather than the submission.
+    if (!(params.sc_offset_mode in ["well", "cell"])) {
+        error("sc_offset_mode must be 'well' or 'cell', got '${params.sc_offset_mode}'")
+    }
+
+    if (params.sc_offset_min_cells_per_well.toString().toInteger() < 1) {
+        error("sc_offset_min_cells_per_well must be at least 1, got '${params.sc_offset_min_cells_per_well}'")
+    }
+
     // sc_reference_scaling_index pools previous batches' scaling_index.tsv with this batch's
     // own, so there has to BE a this-batch index to pool - which only sc_autoscale produces.
     if (params.sc_reference_scaling_index != null) {

@@ -36,9 +36,9 @@ workflow stage {
             prepped_manifest = prepare_manifest(manifest)
             
             // Extract the field matrix from the index json
-            parse_fieldmatrix(prepped_manifest.out.metadata)
+            parse_fieldmatrix(prepped_manifest.metadata)
             
-            manifests_in = prepped_manifest.out.manifest
+            manifests_in = prepped_manifest.manifest
             
         } else {
             manifests_in = Channel.from(params.rn_manifest_well)

@@ -341,12 +341,84 @@ def apply_skip_plate_offsets(scaling_index, channel_map):
     return scaling_index
 
 
-def compute_plate_offsets(scaling_index, channel_map, cell_df, controls, plate_col, warnings=None):
+def compute_plate_means(cur_df, feature, offset_mode, min_cells_per_well, channel, warnings):
+    """Per-plate mean of `feature` over that channel's control cells.
+
+    Returns (plate_means, ncells, nwells), each a Series indexed by plate.
+
+    offset_mode="cell" pools every control cell on the plate - a flat mean, which is
+    implicitly weighted by each well's cell count. This is the original behavior and is
+    left bit-for-bit unchanged (no min_cells_per_well filtering), so it still reproduces
+    pre-existing scaling factors exactly.
+
+    offset_mode="well" (the default) averages within each control well first, then across
+    well means. The well is the experimental unit - control_list defines controls per well -
+    so cells within a well are pseudoreplicates rather than independent samples of the
+    plate's brightness. Whenever real well-to-well variation exists (seeding density, edge
+    effects, pipetting, position - i.e. always, in practice) the two-stage mean is the
+    lower-variance estimator, and the gap widens as cell counts become unequal: the flat
+    mean's between-well variance term is sum(n_w^2)/sum(n_w)^2, minimised only at equal
+    n_w, where the two-stage version pins it at 1/n_wells. A single dense well can
+    otherwise dominate a plate's mean, which feeds straight into plate_offset and, through
+    k = max_scale_plate/plate_feature_mean, into the pooled cross-batch scale - where
+    k_overall is a max, so one unstable plate sets the scale for every batch in the pool.
+
+    The one regime where the flat mean wins is wells being genuinely exchangeable, since
+    then cell-count weighting is the correct weighting and averaging well means throws
+    information away. min_cells_per_well closes the matching failure mode - a well with a
+    handful of cells otherwise carries the same weight as one with thousands.
+    """
+    valid = cur_df.dropna(subset=[feature])
+
+    if valid.empty:
+        empty = pd.Series(dtype=float)
+        return empty, empty, empty
+
+    if offset_mode == "cell":
+        return (valid.groupby("plate")[feature].mean(),
+                valid.groupby("plate").size(),
+                valid.groupby("plate")["well"].nunique())
+
+    well_stats = valid.groupby(["plate", "well"])[feature].agg(["mean", "size"])
+
+    sparse = well_stats[well_stats["size"] < min_cells_per_well]
+    if not sparse.empty:
+        _warn(warnings,
+              f"channel {channel}: dropped {len(sparse)} control well(s) with fewer than "
+              f"{min_cells_per_well} cells from the plate offset mean "
+              f"({sorted(f'{p}:{w}' for p, w in sparse.index)})",
+              category="sparse_control_wells", channel=channel)
+
+    kept = well_stats[well_stats["size"] >= min_cells_per_well]
+
+    dropped_plates = set(well_stats.index.get_level_values("plate")) - set(kept.index.get_level_values("plate"))
+    for plate in sorted(dropped_plates):
+        _warn(warnings,
+              f"channel {channel}: plate {plate} has no control well with at least "
+              f"{min_cells_per_well} cells - it gets no plate offset (defaults to 1.0)",
+              category="no_usable_control_wells", channel=channel)
+
+    if kept.empty:
+        empty = pd.Series(dtype=float)
+        return empty, empty, empty
+
+    # ncells counts only the cells that actually contributed, so it stays consistent with
+    # the estimate it describes (identical to the old number whenever nothing was dropped).
+    return (kept.groupby("plate")["mean"].mean(),
+            kept.groupby("plate")["size"].sum(),
+            kept.groupby("plate").size())
+
+
+def compute_plate_offsets(scaling_index, channel_map, cell_df, controls, plate_col, warnings=None,
+                          offset_mode="well", min_cells_per_well=10):
     """Per channel: plate offsets from control-cell means (R lines 173-224).
 
     controls is the raw <plate> <well> <control_type> dataframe (or None) -
     each channel's control_population selects its own subset of control
     wells to average, rather than every channel sharing one global set.
+
+    offset_mode/min_cells_per_well control how each plate's mean is estimated -
+    see compute_plate_means.
     """
     controls_for = _controls_by_population(cell_df, controls, plate_col)
 
@@ -370,11 +442,15 @@ def compute_plate_offsets(scaling_index, channel_map, cell_df, controls, plate_c
         values = get_feature_series(cell_df, feature)
         cur_df = pd.DataFrame({
             "plate": cell_df[plate_col].astype(str).values,
+            # Needed for the well-level two-stage mean. measure_intensity's parquet always
+            # carries a well column (see _merge_controls), which is what the controls join
+            # above matched on, so it is guaranteed present here.
+            "well": cell_df["well"].astype(str).values,
             feature: values,
         }, index=cell_df.index).loc[controls_merged.index]
 
-        ncells = cur_df.dropna(subset=[feature]).groupby("plate").size()
-        plate_means = cur_df.groupby("plate")[feature].mean()
+        plate_means, ncells, nwells = compute_plate_means(
+            cur_df, feature, offset_mode, min_cells_per_well, channel, warnings)
 
         if plate_means.empty:
             continue
@@ -386,6 +462,12 @@ def compute_plate_offsets(scaling_index, channel_map, cell_df, controls, plate_c
             scaling_index.loc[key, "plate_feature_mean"] = mean_val
             scaling_index.loc[key, "plate_offset"] = plate_offset[plate]
             scaling_index.loc[key, "plate_ncells"] = ncells.get(plate, 0)
+            scaling_index.loc[key, "plate_nwells"] = nwells.get(plate, 0)
+
+    # Stamped on every row so a scaling_index.tsv is self-describing: k values computed
+    # under different estimators are not comparable, so consensus_scaling_factors refuses
+    # to pool indices whose offset_mode disagrees.
+    scaling_index["offset_mode"] = offset_mode
 
     # If plate_offset is NA (no control cells for that plate/channel), default to 1
     scaling_index["plate_offset"] = scaling_index["plate_offset"].fillna(1.0)
@@ -696,6 +778,15 @@ def main():
     parser.add_argument("--debris_min_ratio", type=float, default=2.0, help="Minimum ch<N>__threshold_mean_ratio for an image to use that channel's _dbrm feature variant in sigmoid fitting")
     parser.add_argument("--debris_max_pct", type=float, default=10.0, help="Maximum ch<N>__debris_percentage for an image to use that channel's _dbrm feature variant in sigmoid fitting")
     parser.add_argument("--uint_max", type=int, default=65535, help="Max value of the raw intensity range, used to put the cell-level dynamic range on a 0-1 scale. Does not apply to the sigmoid fit, which stays in raw intensity units")
+    parser.add_argument("--offset_mode", choices=["well", "cell"], default="well",
+                        help="How each plate's control mean is estimated for the plate offset. 'well' (default) "
+                             "averages within each control well then across wells - the well is the experimental "
+                             "unit, so this is the lower-variance estimator whenever wells differ. 'cell' pools "
+                             "every control cell, implicitly weighting by cell count (the original behaviour)")
+    parser.add_argument("--min_cells_per_well", type=int, default=10,
+                        help="Control wells with fewer cells than this are dropped from the plate offset mean. "
+                             "Only applies to --offset_mode well, where a sparse well would otherwise carry the "
+                             "same weight as a dense one")
     parser.add_argument("--plate_col", default="plate")
     parser.add_argument("--registration_threshold", type=float, default=0.6, help="Minimum registration correlation an object's matching columns must all meet to be kept")
     parser.add_argument("--registration_feature_pattern", default="registration_corr", help="Substring used to find per-channel-pair registration correlation columns in object_features")
@@ -734,7 +825,8 @@ def main():
 
     # Each channel's control_population picks its own subset of control wells
     # from `controls` (blank population means every control well counts).
-    scaling_index = compute_plate_offsets(scaling_index, channel_map, cell_df, controls, args.plate_col, warnings)
+    scaling_index = compute_plate_offsets(scaling_index, channel_map, cell_df, controls, args.plate_col, warnings,
+                                           args.offset_mode, args.min_cells_per_well)
     scaling_index = apply_skip_scaling(scaling_index, channel_map)
 
     scaling_index = compute_sigmoid_params(scaling_index, channel_map, image_df, controls, args.plate_col, args.sigmoid_tol,

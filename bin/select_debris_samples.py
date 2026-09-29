@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """QC Tab 7 helper: pick the top-N highest-debris images per channel, for the
-"no_debris", "uncertain" and "debris" classes.
+"no_debris", "unusually_high_debris" and "debris" classes.
 
 Reads image_features (same per-plate directory layout calculate_scaling_factors.py
 and the QC report already read, via tglow.qc.io.load_measurements) and, for every
@@ -15,7 +15,7 @@ three-way split): "no_debris" (threshold_mean_ratio < debris_min_ratio - the
 threshold sits close to the background mean, which suggests there is no debris to
 separate out, so debris_percentage isn't meaningful and this class is ranked by
 ratio descending instead - the borderline cases just below the boundary, useful
-for sanity-checking where debris_min_ratio is set), "uncertain"
+for sanity-checking where debris_min_ratio is set), "unusually_high_debris"
 (threshold_mean_ratio >= debris_min_ratio AND debris_percentage >= debris_max_pct)
 and "debris" (threshold_mean_ratio >= debris_min_ratio AND debris_percentage <
 debris_max_pct), both ranked by debris_percentage descending - "debris" surfaces
@@ -48,7 +48,7 @@ CHANNEL_COLUMN_RE = re.compile(r"^ch(\d+)__debris_percentage$")
 # processes/qc.nf's qc_debris_samples).
 OUTPUT_COLUMNS = ["channel", "sample_class", "plate", "row", "col", "well", "field", "debris_percentage", "threshold_mean_ratio"]
 
-CLASS_UNCERTAIN = "uncertain"
+CLASS_UNUSUALLY_HIGH_DEBRIS = "unusually_high_debris"
 CLASS_DEBRIS = "debris"
 CLASS_NO_DEBRIS = "no_debris"
 
@@ -79,7 +79,7 @@ def select_debris_samples(image_features, n, debris_max_pct, debris_min_ratio):
 
         classes = [
             (CLASS_NO_DEBRIS, below_ratio_df, ratio_col),
-            (CLASS_UNCERTAIN, above_ratio_df[above_ratio_df[pct_col] >= debris_max_pct], pct_col),
+            (CLASS_UNUSUALLY_HIGH_DEBRIS, above_ratio_df[above_ratio_df[pct_col] >= debris_max_pct], pct_col),
             (CLASS_DEBRIS, above_ratio_df[above_ratio_df[pct_col] < debris_max_pct], pct_col),
         ]
 

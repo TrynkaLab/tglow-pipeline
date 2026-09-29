@@ -62,12 +62,18 @@ process prepare_manifest {
         cmd
     
     stub:
+        // Two real rows rather than an empty file: stage.nf builds well_channel by
+        // splitCsv-ing this manifest, so an empty one leaves the channel empty and
+        // fetch_raw (and the blacklist filter before it) never runs - the stage stub
+        // would report success while covering neither. Columns are well/row/col/plate/
+        // index_xml, headerless, matching stage.nf's own splitCsv header list.
         """
-        touch manifest.tsv
+        printf '%s\\t%s\\t%s\\t%s\\t%s\\n' A1 A 1 '$plate' '$index_xml' > manifest.tsv
+        printf '%s\\t%s\\t%s\\t%s\\t%s\\n' B2 B 2 '$plate' '$index_xml' >> manifest.tsv
         touch Index.json
         touch Index.xml
         touch acquisition_info.txt
-        """    
+        """
 }
 
 

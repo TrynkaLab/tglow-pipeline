@@ -1,7 +1,7 @@
 #!/usr/bin/env nextflow
 
 include { stage_as_plate as qc_stage_as_plate } from '../processes/intensity.nf'
-include { qc_select_decon_samples; qc_decon_samples; qc_select_debris_samples; qc_debris_samples; qc_render_report } from '../processes/qc.nf'
+include { qc_select_decon_samples; qc_decon_samples; qc_select_debris_samples; qc_debris_samples; qc_render_report; qc_well_table } from '../processes/qc.nf'
 
 // Builds the self-contained QC report (params.qc_run). Tab 1 (general QC) is always
 // produced from measure_intensity's output (guaranteed present - qc_run requires
@@ -173,7 +173,7 @@ workflow qc_report {
 
         //------------------------------------------------------------------------
         // Tab 7: debris - top qc_n_sample_debris highest-debris images per
-        // (channel, class) - "no_debris", "uncertain" and "debris" -
+        // (channel, class) - "no_debris", "unusually_high_debris" and "debris" -
         // rendered as debris-mask overlay PNGs. No show_debris flag (unlike decon/flatfield/
         // scaling) - Tab 7 is column-presence-gated the same way Tab 5 already
         // is, so this always attempts to run and degrades to "no samples" on
@@ -218,6 +218,10 @@ workflow qc_report {
         //------------------------------------------------------------------------
         // Render
         //------------------------------------------------------------------------
+        // Per-well QC table - independent of the report itself, driven by the same
+        // aggregated measurements and the same blacklist.
+        qc_well_table(measurements_dir, blacklist_file)
+
         qc_render_report(
             measurements_dir,
             manifest_file,
@@ -244,4 +248,5 @@ workflow qc_report {
 
     emit:
         qc_report_html = qc_render_report.out
+        well_qc = qc_well_table.out
 }
