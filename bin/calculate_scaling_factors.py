@@ -598,13 +598,19 @@ def compute_sigmoid_params(scaling_index, channel_map, image_df, controls, plate
             if pd.isna(x1) or pd.isna(x2):
                 continue
 
-            par = sigmoid_params(x1, x2, tol=sigmoid_tol)
             key = f"{plate}-{channel}"
+            scaling_index.loc[key, "sigmoid_x1"] = x1
+            scaling_index.loc[key, "sigmoid_x2"] = x2
+
+            # x2 <= x1 puts the background at or above the foreground, giving an inverted curve
+            # (or a division by zero at equality) - a bad fit, left unset for fill_missing_sigmoid
+            if x2 <= x1:
+                continue
+
+            par = sigmoid_params(x1, x2, tol=sigmoid_tol)
             scaling_index.loc[key, "sigmoid_bias"] = par["bias"]
             scaling_index.loc[key, "sigmoid_slope"] = par["slope"]
             scaling_index.loc[key, "sigmoid_tol"] = par["tol"]
-            scaling_index.loc[key, "sigmoid_x1"] = x1
-            scaling_index.loc[key, "sigmoid_x2"] = x2
 
     return scaling_index
 
@@ -703,22 +709,49 @@ def apply_sigmoid_from_channel(scaling_index, channel_map, skip_sigmoid=False, w
 
 
 def fill_missing_sigmoid(scaling_index, warnings=None):
-    """Hotfix: fill missing sigmoid slope/bias with the channel's mean (R lines 294-307)."""
-    missing_mask = scaling_index["sigmoid_slope"].isna()
+    """Hotfix: fill missing sigmoid slope/bias with the mean of the channel's fitted plates (R lines 294-307).
 
-    if missing_mask.any():
-        _warn(
-            warnings,
-            "Not all plates have a scaling index, this can happen if plates miss control "
-            "samples. As a hack, setting to the mean of the plates",
-            category="sigmoid_filled_from_mean",
-        )
-        for channel in scaling_index.loc[missing_mask, "channel"].unique():
-            channel_mask = scaling_index["channel"] == channel
-            selector = channel_mask & scaling_index["sigmoid_slope"].isna()
+    Only channels with at least one fitted plate are filled, so a channel deliberately left
+    unfitted (no sigmoid features, skip_sigmoid, dynamic-range-only scaling) stays NaN and is
+    dropped from sigmoid_bias.txt/sigmoid_slope.txt as intended. Filled plates are warned about
+    under two categories: sigmoid_inverted for a fit that came out inverted (x2 <= x1, see
+    compute_sigmoid_params - a bad fit), and sigmoid_filled_from_mean for a plate with no fit at
+    all, typically because it has no control samples.
+    """
+    slope = scaling_index["sigmoid_slope"]
+    if "sigmoid_x1" in scaling_index.columns and "sigmoid_x2" in scaling_index.columns:
+        inverted = slope.isna() & (scaling_index["sigmoid_x2"] <= scaling_index["sigmoid_x1"])
+    else:
+        inverted = pd.Series(False, index=scaling_index.index)
 
-            scaling_index.loc[selector, "sigmoid_slope"] = scaling_index.loc[channel_mask, "sigmoid_slope"].mean()
-            scaling_index.loc[selector, "sigmoid_bias"] = scaling_index.loc[channel_mask, "sigmoid_bias"].mean()
+    for channel in scaling_index["channel"].unique():
+        channel_mask = scaling_index["channel"] == channel
+        fitted = channel_mask & slope.notna()
+        bad = channel_mask & inverted
+
+        if bad.any():
+            plates = sorted(scaling_index.loc[bad, "ref_plate"].astype(str))
+            outcome = ("using the mean of the channel's other plates instead" if fitted.any()
+                       else "no plate has a usable fit, so this channel gets plain unweighted scaling")
+            _warn(warnings,
+                  f"channel {channel}: inverted sigmoid (x2 <= x1, background quantile at or above the "
+                  f"foreground median) on plate(s) {plates} - {outcome}",
+                  category="sigmoid_inverted", channel=channel)
+
+        if fitted.any():
+            selector = channel_mask & slope.isna()
+
+            # Missing for any other reason than an inverted fit - no control samples on that plate
+            unfitted = selector & ~inverted
+            if unfitted.any():
+                plates = sorted(scaling_index.loc[unfitted, "ref_plate"].astype(str))
+                _warn(warnings,
+                      f"channel {channel}: no sigmoid fit on plate(s) {plates}, likely missing control "
+                      f"samples - using the mean of the channel's fitted plates instead",
+                      category="sigmoid_filled_from_mean", channel=channel)
+
+            scaling_index.loc[selector, "sigmoid_slope"] = scaling_index.loc[fitted, "sigmoid_slope"].mean()
+            scaling_index.loc[selector, "sigmoid_bias"] = scaling_index.loc[fitted, "sigmoid_bias"].mean()
 
     return scaling_index
 
