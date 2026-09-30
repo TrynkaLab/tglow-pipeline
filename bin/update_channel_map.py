@@ -358,7 +358,8 @@ def resolve_nucl_channels(manifest_path, manifest_registration_path, plate_looku
     corr_registration purpose). Deliberately not each plate's cp_nucl_channel -
     a query plate's cp_nucl_channel is routinely "none" (segmentation only
     runs on the reference plate when registration is used), so that would
-    fail on the normal case, not just an edge case. Every group must resolve
+    fail on the normal case, not just an edge case. Groups with no finalized wells
+    (absent from channel_indices) are skipped with a warning. Every group must resolve
     to the same ref channel and query channel list, since measure_intensity
     only ever gets one global set for the whole run - errors clearly, naming
     the groups, if they disagree.
@@ -422,9 +423,23 @@ def resolve_nucl_channels(manifest_path, manifest_registration_path, plate_looku
     if manifest_registration.empty:
         raise ValueError("Registration manifest is empty.")
 
+    # Plates with at least one finalized well - only these have channel_indices entries
+    plates_with_channels = {k for (k, _) in plate_lookup}
+
     resolved_by_ref_plate = {}
     for _, row in manifest_registration.iterrows():
         ref_plate = row["reference_plate"]
+
+        # A whole group can be absent from channel_indices when every one of its wells was
+        # filtered out (e.g. none imaged in every cycle), which is not a reason to stop
+        # measure_intensity running on the groups that do have wells
+        if norm_key(ref_plate, "plate") not in plates_with_channels:
+            log.warning(
+                f"Reference plate '{ref_plate}' has no channel_indices entries (no wells were finalized) - "
+                f"ignoring its group when resolving --ref-nucl-channel/--qry-nucl-channel"
+            )
+            continue
+
         query_plates = [p.strip() for p in row["query_plates"].split(",")]
         query_channels = [c.strip() for c in row["query_channels"].split(",")]
 
@@ -440,6 +455,9 @@ def resolve_nucl_channels(manifest_path, manifest_registration_path, plate_looku
         qry_finals = tuple(resolve_final_channel(qry_plate, int(qry_channel), None, plate_lookup, {}, key_col="plate")
                            for qry_plate, qry_channel in zip(query_plates, query_channels))
         resolved_by_ref_plate[ref_plate] = (ref_final, qry_finals)
+
+    if not resolved_by_ref_plate:
+        raise ValueError("No registration group has channel_indices entries - no wells were finalized in any group.")
 
     distinct_pairs = set(resolved_by_ref_plate.values())
     if len(distinct_pairs) > 1:

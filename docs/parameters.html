@@ -13,6 +13,14 @@
 </thead>
 <tbody>
 <tr>
+<td><code>workflow</code></td>
+<td>Which entry workflow to run: 'stage' (fetch raw data from NFS and recode into the OME file structure) or 'run_pipeline' (the main processing pipeline). Replaces the old `-entry` CLI flag, which is no longer supported under Nextflow's strict syntax parser.</td>
+<td><code>string</code></td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr>
 <td><code>rn_skip_checks</code></td>
 <td>Skip parameter checks, useful for testing</td>
 <td><code>boolean</code></td>
@@ -22,7 +30,7 @@
 </tr>
 <tr>
 <td><code>rn_manifest</code></td>
-<td>Core manifest set ff_channels to none to not run basicpy set cp_cell_channel to none to not run cellpose set cp_nucl_channel to none to run cellpose without a nucleus channel If a registration manifest is provided, only reference plates will be run through cellpose. dc_psfs is a comma-separated list of &lt;1-indexed channel&gt;=&lt;path&gt; pairs, e.g. 1=psf1.tif,4=psf4.tif <plate> <index_xml> <channels> <ff_channels> <cp_nucl_channel> <cp_cell_channel> <dc_psfs> <mask_channels></td>
+<td>Core manifest set ff_channels to none to not run basicpy set cp_cell_channel to none to not run cellpose set cp_nucl_channel to none to run cellpose without a nucleus channel If a registration manifest is provided, only reference plates will be run through cellpose. dc_psfs is a comma-separated list of &lt;0-indexed channel&gt;=&lt;path&gt; pairs, e.g. 0=psf1.tif,3=psf4.tif &lt;plate&gt; &lt;index_xml&gt; &lt;ff_channels&gt; &lt;cp_nucl_channel&gt; &lt;cp_cell_channel&gt; &lt;dc_psfs&gt; &lt;mask_channels&gt;</td>
 <td><code>string</code></td>
 <td></td>
 <td>True</td>
@@ -30,7 +38,7 @@
 </tr>
 <tr>
 <td><code>rn_blacklist</code></td>
-<td>Well level manifest (blacklist), supply path to file. Specifying which wells to ignore. This is useful to deal with edgecases in a plate or single stain controls etc. you don't want to analyze. Leave at null to ignore. <plate> <well> plate1 A09 plate2 A09 plate2 D12</td>
+<td>Well level manifest (blacklist), supply path to file. Specifying which wells to ignore. This is useful to deal with edgecases in a plate or single stain controls etc. you don't want to analyze. Leave at null to ignore. &lt;plate&gt; &lt;well&gt; plate1 A09 plate2 A09 plate2 D12</td>
 <td><code>string</code></td>
 <td></td>
 <td></td>
@@ -38,7 +46,7 @@
 </tr>
 <tr>
 <td><code>sc_control_list</code></td>
-<td>Controls file used by calculate_scaling_factors (sc_autoscale) to derive plate offsets and sigmoid bias/slope from control wells. <plate> <well> <control_type> plate1 A10 controlA plate1 B10 controlA plate1 D11 controlB. Optional - if null, plate-offset correction is skipped (dynamic-range-only scaling). Requires sc_channel_map to also be set when provided.</td>
+<td>Controls file used by calculate_scaling_factors (sc_autoscale) to derive plate offsets and sigmoid bias/slope from control wells. &lt;plate&gt; &lt;well&gt; &lt;control_type&gt; plate1 A10 controlA plate1 B10 controlA plate1 D11 controlB. Optional - if null, plate-offset correction is skipped (dynamic-range-only scaling). Requires sc_channel_map to also be set when provided.</td>
 <td><code>string</code></td>
 <td></td>
 <td></td>
@@ -46,7 +54,7 @@
 </tr>
 <tr>
 <td><code>sc_channel_map</code></td>
-<td>Channel map TSV for calculate_scaling_factors (sc_autoscale) - extends channel_indices.tsv with dynamic_range_feature/plate_offset_feature/sigmoid_lower_feature/sigmoid_upper_feature/control_population columns (and optional skip_scaling/skip_sigmoid/skip_plate_offsets booleans, plus sigmoid_from_channel) describing which measured intensity feature to use for each channel's dynamic range / plate offset / sigmoid fit. sigmoid_from_channel names another row (by its `name`) whose fitted sigmoid to reuse instead of fitting one - for mask inclusive/exclusive channels, whose background is zeroed by the mask; the scale factor is unaffected. Optional - if null, a dynamic-range-only channel_map is auto-built from sc_autoscale_q1.</td>
+<td>Channel map TSV, also used by measure_intensity for --intensity-mask. Columns: cycle, channel, name, dynamic_range_feature, plate_offset_feature, sigmoid_lower_feature, sigmoid_upper_feature, control_population, measure_in (optional skip_scaling/skip_sigmoid/skip_plate_offsets booleans and sigmoid_from_channel too). channel is the ORIGINAL per-plate channel number (matching the main manifest's own convention, 0-indexed) - not the final cycle-merged index - optionally suffixed ':in'/':ex' to reference the inclusive/exclusive channel demultiplexed from masking that channel. cycle says which imaging cycle a row's channel belongs to - 1 is the reference cycle, 2 the first merged query cycle, and so on, matching channel_indices.tsv's cycle column. Keying by cycle rather than plate means one channel_map covers every reference-plate group in a run (each group has its own cycle 1, cycle 2, ...); update_channel_map errors if the groups do not share a channel layout. measure_in is 'cell' or 'nucleus' (default 'cell'), and drives which mask measure_intensity averages that channel's pixels over. control_population is a regex fullmatched against sc_control_list's control_type column (e.g. 'pos_control|neg_control' to pool two control types for one channel) - blank means every control well counts; if both sc_channel_map and sc_control_list are set, every non-blank control_population is validated at pipeline start to match at least one control_type, failing fast on typos. sigmoid_from_channel names another channel_map row by its name column, whose fitted sigmoid this channel reuses per plate instead of fitting its own - intended for the ':in'/':ex' mask channels, where masking zeroes the background so sigmoid_lower_feature has nothing to measure; only the sigmoid is borrowed, the scale factor still comes from this channel's own dynamic range. The four *_feature columns name just the measured statistic (max, background_mean, ...) - update_channel_map prefixes each with its own row's resolved channel, since measure_intensity writes its measurements as ch&lt;final&gt;__&lt;stat&gt; columns and the final index isn't knowable when you write the map (cycle 2 channel 1's 'max' becomes 'ch4__max'). Writing a value out in full (ch0__background_mean) opts out, so a row can point at another channel's feature on purpose. update_channel_map resolves channel/cycle into final indices against finalize's channel_indices.tsv before calculate_scaling_factors/measure_intensity run. Optional - if null, a dynamic-range-only channel_map is auto-built from sc_autoscale_q1 for scaling, and every channel defaults to measure_in=cell.</td>
 <td><code>string</code></td>
 <td></td>
 <td></td>
@@ -54,7 +62,7 @@
 </tr>
 <tr>
 <td><code>rn_manifest_well</code></td>
-<td>Well level manifest (whitelist) This is a file with <well> <plate> <pe xml> structure indicating which wells on which plates to run Set to null if auto generated from perkinelmer XML If not null, supply a list /path/to/plate1_manifest.csv,/path/to/plate2_manifest.csv,...</td>
+<td>Well level manifest (whitelist) This is a file with &lt;well&gt; &lt;plate&gt; &lt;pe xml&gt; structure indicating which wells on which plates to run Set to null if auto generated from perkinelmer XML If not null, supply a list /path/to/plate1_manifest.csv,/path/to/plate2_manifest.csv,...</td>
 <td><code>string</code></td>
 <td></td>
 <td></td>
@@ -126,7 +134,7 @@
 </tr>
 <tr>
 <td><code>rn_cache_images</code></td>
-<td>Cache the final output images (flatfield, decon, demultiplexed, registered, scaled, max_projected) They are saved as plate/row/col/field.ome.tiff in CZYX with additional cycle channels sequentially added. If storage is a concern, disable this and enable rn_scratch to not save large intermediates. NOTE: When mode is hybrid or max project, the storage this generates will not be that bad, so it’s enabled by default. NOTE: This must be true when running subcell, but as subcell only works with max projected images, the storage overhead should be ok NOTE: These are not directly compatible with cellprofiler when working in 3d as they are saved in .ome.tiff for pipeline compatibility, which CPR does not handle. Prior to running cellprofiler they are split up into <field><plate><well>_ch<channel>.tiff which is compatible with both 2d and 3d formats. Use this pattern to set up your pipeline.</td>
+<td>Cache the final output images (flatfield, decon, demultiplexed, registered, scaled, max_projected) They are saved as plate/row/col/field.ome.tiff in CZYX with additional cycle channels sequentially added. If storage is a concern, disable this and enable rn_scratch to not save large intermediates. NOTE: When mode is hybrid or max project, the storage this generates will not be that bad, so it’s enabled by default. NOTE: This must be true when running subcell, but as subcell only works with max projected images, the storage overhead should be ok NOTE: These are not directly compatible with cellprofiler when working in 3d as they are saved in .ome.tiff for pipeline compatibility, which CPR does not handle. Prior to running cellprofiler they are split up into &lt;field&gt;&lt;plate&gt;&lt;well&gt;_ch&lt;channel&gt;.tiff which is compatible with both 2d and 3d formats. Use this pattern to set up your pipeline.</td>
 <td><code>boolean</code></td>
 <td>True</td>
 <td></td>
@@ -252,7 +260,7 @@
 </tr>
 <tr>
 <td><code>ff_channels</code></td>
-<td>Channels to fit basicpy models on, leave null to run all channels specified in manifest (recommended). To not run basicpy for a plate, set channels to "none". Otherwise specify [[<plate>,<channel>,<index_xml>],...] to override manifest.</td>
+<td>Channels to fit basicpy models on, leave null to run all channels specified in manifest (recommended). To not run basicpy for a plate, set channels to "none". Otherwise specify [[&lt;plate&gt;,&lt;channel&gt;,&lt;index_xml&gt;],...] to override manifest. &lt;channel&gt; is 0-indexed, same as the manifest's own ff_channels column.</td>
 <td><code>string</code></td>
 <td></td>
 <td></td>
@@ -271,6 +279,14 @@
 <td>Number of images for independent sampling used for testing flatfield. Set 0 to skip flatfield evaluation.</td>
 <td><code>integer</code></td>
 <td>100</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>ff_seed</code></td>
+<td>Seed for the random image sampling used in flatfield estimation, so flatfields are reproducible between runs. Set null to leave it unseeded.</td>
+<td><code>integer</code></td>
+<td>42</td>
 <td></td>
 <td></td>
 </tr>
@@ -616,7 +632,7 @@
 </tr>
 <tr>
 <td><code>sc_manualscale</code></td>
-<td>Path to scaling_factors.txt with line formatted: <plate>_ch<channel>=<scale> <plate>_ch<channel>=<scale> <plate>_ch<channel>=<scale> Space separated Channels zero indexed <plate> is the reference plate <channel> after merging cycles <scale> factor by which channel in plate is divided</td>
+<td>Path to scaling_factors.txt with line formatted: &lt;plate&gt;_ch&lt;channel&gt;=&lt;scale&gt; &lt;plate&gt;_ch&lt;channel&gt;=&lt;scale&gt; &lt;plate&gt;_ch&lt;channel&gt;=&lt;scale&gt; Space separated Channels zero indexed &lt;plate&gt; is the reference plate &lt;channel&gt; after merging cycles &lt;scale&gt; factor by which channel in plate is divided</td>
 <td><code>string</code></td>
 <td></td>
 <td></td>
@@ -624,7 +640,7 @@
 </tr>
 <tr>
 <td><code>sc_scale_slope</code></td>
-<td>Path to scaling_<slope/bias>.txt with one line formatted: <plate>_ch<channel>=<slope/bias> <plate>_ch<channel>=<slope/bias> <plate>_ch<channel>=<slope/bias> Sets shape of sigmoid curve used to weigh scaling factors differently in intensity ranges. Background pixels remain unscaled, smooth transition scales foreground pixels. Pipeline supports only pre-calculated slope and bias, cannot auto-estimate. Must supply both slope and bias if used. If null, scaling_factors applied uniformly. Works with --sc_manualscale and --sc_autoscale.</td>
+<td>Path to scaling_&lt;slope/bias&gt;.txt with one line formatted: &lt;plate&gt;_ch&lt;channel&gt;=&lt;slope/bias&gt; &lt;plate&gt;_ch&lt;channel&gt;=&lt;slope/bias&gt; &lt;plate&gt;_ch&lt;channel&gt;=&lt;slope/bias&gt; Sets shape of sigmoid curve used to weigh scaling factors differently in intensity ranges. Background pixels remain unscaled, smooth transition scales foreground pixels. Pipeline supports only pre-calculated slope and bias, cannot auto-estimate. Must supply both slope and bias if used. If null, scaling_factors applied uniformly. Works with --sc_manualscale and --sc_autoscale.</td>
 <td><code>string</code></td>
 <td></td>
 <td></td>
@@ -640,7 +656,7 @@
 </tr>
 <tr>
 <td><code>sc_autoscale</code></td>
-<td>Automatically determine scaling factors based on all images in manifest (excluding blacklist) Overrides sc_manualscale Runs after dc_clip_max applied Waits till deconvolution queue empty No feature extraction jobs submitted until autoscale completes Interacts with sc_control_list so dynamic range is optimal after plate offset factors. If sc_control_list is provided, sc_autoscale is on by default.</td>
+<td>Automatically determine scaling factors based on all images in manifest (excluding blacklist) Overrides sc_manualscale Runs after dc_clip_max applied Waits till deconvolution queue empty No feature extraction jobs submitted until autoscale completes Interacts with sc_control_list so dynamic range is optimal after plate offset factors. sc_control_list requires sc_autoscale=true; setting it without sc_autoscale is an error.</td>
 <td><code>boolean</code></td>
 <td></td>
 <td></td>
@@ -648,9 +664,9 @@
 </tr>
 <tr>
 <td><code>sc_autoscale_q1</code></td>
-<td>The measure_intensity feature stat to read per cell/image for dynamic-range scaling (e.g. 'q100' reads the ch<N>__q100 column). Only used to auto-derive a channel_map when sc_channel_map is null - ignored otherwise, since an explicit channel_map's dynamic_range_feature takes over. Valid options are whatever stat suffixes measure_intensity actually computes, e.g. 'min', 'q25', 'q50', 'mean', 'q75', 'q99', 'q99.9', 'q99.999', 'max'.</td>
+<td>The measure_intensity feature stat to read per cell/image for dynamic-range scaling (e.g. 'max' reads the ch&lt;N&gt;__max column). Only used to auto-derive a channel_map when sc_channel_map is null - ignored otherwise, since an explicit channel_map's dynamic_range_feature takes over. Valid options are whatever stat suffixes measure_intensity actually computes, e.g. 'min', 'q25', 'q50', 'mean', 'q75', 'q99', 'q99.9', 'q99.999', 'max'.</td>
 <td><code>string</code></td>
-<td>q100</td>
+<td>max</td>
 <td></td>
 <td></td>
 </tr>
@@ -663,6 +679,30 @@
 <td></td>
 </tr>
 <tr>
+<td><code>sc_uint_max</code></td>
+<td>Max value of the raw intensity range - dynamic_range_feature quantiles (raw pixel intensities from measure_intensity) are divided by this so scale_factor comes out as a 0-1 ratio, matching what rescale_stack_inplace's `stack /= factor` expects (it has no rescale-back-up step afterward). Only change this if your images aren't 16-bit (e.g. 4095 for 12-bit-in-16-bit-container cameras that were never bit-shifted up).</td>
+<td><code>integer</code></td>
+<td>65535</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>sc_registration_thresh</code></td>
+<td>Minimum registration correlation an object's matching columns (see sc_registration_pattern) must all meet to be kept; objects below threshold on any matching column (or missing/NaN) are removed before scaling factors are computed. Also used by the QC report (Tab 2 qc'ed cell count/density plot, Tab 5 intensity stats) - shared rather than duplicated since both are the same registration-QC concept.</td>
+<td><code>number</code></td>
+<td>0.4</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>sc_registration_pattern</code></td>
+<td>Substring used to find per-channel-pair registration correlation columns in object_features for sc_registration_thresh filtering. Also used by the QC report, same reasoning as sc_registration_thresh.</td>
+<td><code>string</code></td>
+<td>registration_corr</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
 <td><code>sc_skip_sigmoid</code></td>
 <td>Skip sigmoid fitting globally and apply the raw scale factor (dynamic range * plate offset) instead - same effect as setting every row's skip_sigmoid=true in sc_channel_map, without needing to edit the file. Has no effect in dynamic-range-only mode (sigmoid fitting is already skipped there, since it needs control images to fit against).</td>
 <td><code>boolean</code></td>
@@ -671,10 +711,74 @@
 <td></td>
 </tr>
 <tr>
+<td><code>sc_skip_debris_removal</code></td>
+<td>Overrides the debris-removal feature selection (see sc_debris_max_pct/sc_debris_min_ratio): always use the bare (non-debris-removed) image feature for sigmoid fitting, even on images whose debris QC passes.</td>
+<td><code>boolean</code></td>
+<td>False</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>sc_offset_mode</code></td>
+<td>How each plate's control mean is estimated for the plate offset. 'well' (default) averages within each control well first, then across well means - the well is the experimental unit (sc_control_list defines controls per well), so cells within a well are pseudoreplicates rather than independent samples of the plate's brightness. Whenever wells genuinely differ (seeding density, edge effects, pipetting, position) this is the lower-variance estimator, and the advantage grows as cell counts become unequal, since a single dense well can otherwise dominate the plate mean and feed that bias straight into plate_offset. 'cell' pools every control cell on the plate, implicitly weighting by cell count - the original behaviour, kept for reproducing pre-existing scaling factors. The mode is recorded in scaling_index.tsv and consensus_scaling_factors refuses to pool indices whose modes disagree.</td>
+<td><code>string</code></td>
+<td>well</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>sc_offset_min_cells_per_well</code></td>
+<td>Control wells with fewer cells than this are dropped from the plate offset mean. Only applies to sc_offset_mode='well', where a well with a handful of cells would otherwise carry the same weight as one with thousands. Wells dropped this way are reported in scaling_warnings.tsv.</td>
+<td><code>integer</code></td>
+<td>10</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>sc_reference_scaling_index</code></td>
+<td>One or more previous batches' scaling_index.tsv (comma separated, same convention as rn_manifest_well). When set, consensus_scaling_factors pools them with this batch's own index and recomputes the scaling factors over the combined plate set, making the output dynamic range comparable across batches. The pooled recompute reproduces exactly what a single run over all the pooled plates would have produced - it is NOT an average of the per-batch factors, which would be meaningless, since each batch's base_scale carries its own plate-offset anchor (base_scale = m * k, where m is that batch's dimmest control mean and k its saturation per unit control brightness). The current batch always participates in the pool, so the factors can only grow to accommodate it and nothing clips; a warning is raised when this batch is the one setting the scale, i.e. it is brighter per unit control than every reference. Outputs land in rr__scaling/consensus (scaling_index.tsv, scaling_factors.txt, consensus_diagnostics.tsv, scaling_warnings.tsv, plus pass-through sigmoid files) and supersede those in rr__scaling. Requires sc_autoscale.</td>
+<td><code>string</code></td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>rn_stop_after_scaling_factors</code></td>
+<td>Stop the run once the scaling factors exist. Skips rescale, cellcrops and cellprofiler - the storage and compute heavy steps - but still finalizes the unscaled images, measures them, derives the scaling factors and renders the full QC report, including Tab 6 (scaling factors) and the debris/decon sample images, all of which read the unscaled images anyway. Intended for the two-step cross-batch workflow: run each batch with this set to characterise it cheaply, then re-run with sc_reference_scaling_index pointing at the other batches' indices. Requires sc_autoscale, and cannot be combined with sc_scale_in_finalize (which scales inside finalize, leaving no unscaled images to measure).</td>
+<td><code>boolean</code></td>
+<td>False</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>sc_debris_max_pct</code></td>
+<td>Max ch&lt;N&gt;__debris_percentage for an image to count as clean. Used by Tab 7 (debris) in the QC report's no_debris/debris/unusually_high_debris classification (an image above this, whose threshold does separate debris from background, is classed "unusually_high_debris" rather than "debris" - see sc_debris_min_ratio), and by calculate_scaling_factors (sc_autoscale) to decide, per image, whether to use that image's debris-removed feature variant for sigmoid fitting - see sc_skip_debris_removal. Experiment-specific - tune per run.</td>
+<td><code>number</code></td>
+<td>10.0</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>sc_debris_min_ratio</code></td>
+<td>Min ch&lt;N&gt;__threshold_mean_ratio for the threshold to separate debris from background - below this it sits too close to the background mean, which suggests there is no debris to find, so the image is classed "no_debris" and its debris_percentage is not used. Used by Tab 7 (debris) in the QC report's no_debris/debris/unusually_high_debris classification (see sc_debris_max_pct) and by calculate_scaling_factors (sc_autoscale) - see sc_debris_max_pct. Experiment-specific - tune per run.</td>
+<td><code>number</code></td>
+<td>2</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
 <td><code>sc_scale_in_finalize</code></td>
 <td>When scaling is enabled (sc_autoscale or sc_manualscale), controls whether finalize applies it directly (writing straight to processed_images/scaled) or defers to a separate rescale pass that reads processed_images/unscaled. false (default): finalize writes processed_images/unscaled and can run without waiting on scaling factors; rescale then produces processed_images/scaled from that. Keeps an unscaled artifact around and maximizes parallelism. true: finalize waits on scaling factors and writes processed_images/scaled directly, skipping the extra read/write pass; requires sc_manualscale and cannot be combined with sc_autoscale. No effect if scaling is disabled.</td>
 <td><code>boolean</code></td>
 <td>False</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>sc_publish_unscaled</code></td>
+<td>Publish the unscaled processed images (rr__processed_images/unscaled) written by finalize when sc_scale_in_finalize is false. Disabling this saves storage - the unscaled images are still written to the work directory and used internally (e.g. by rescale), just not copied into rn_publish_dir. No effect when sc_scale_in_finalize is true, since finalize then writes straight to processed_images/scaled instead.</td>
+<td><code>boolean</code></td>
+<td>True</td>
 <td></td>
 <td></td>
 </tr>
@@ -752,6 +856,173 @@
 <tr>
 <td><code>cpr_container</code></td>
 <td>Container for the cellprofiler enviroment</td>
+<td><code>string</code></td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>cpr_publish_features_per_well</code></td>
+<td>Publish CellProfiler feature outputs (rr__features/cellprofiler), written by either the cellprofiler process (cached-images path, rn_cache_images=true) or finalize_and_cellprofiler (combined, non-cached path, rn_cache_images=false) - whichever one actually runs.</td>
+<td><code>boolean</code></td>
+<td>False</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>cpr_run_concat</code></td>
+<td>Aggregate each plate's per-well CellProfiler zips into one cell-level and one image-level parquet file (rr__features/cellprofiler_concat). Requires cpr_no_zip=false - each well's zip is self-contained, which loose per-well .txt files are not once staged together for a whole plate.</td>
+<td><code>boolean</code></td>
+<td>True</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>cpr_merge_strategy</code></td>
+<td>How to aggregate a child object's numeric columns onto its parent cell when it has a 1:many relationship (e.g. several nucleoli per cell). One of 'mean', 'median', 'sum'. Categorical (non-numeric) columns instead keep the shared value if every child row agrees, or NA if they disagree.</td>
+<td><code>string</code></td>
+<td>mean</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>cpr_parent_col</code></td>
+<td>Column used to match a child object row to its parent cell (e.g. CellProfiler's RelateObjects module writes this as Parent_&lt;parent object name&gt;).</td>
+<td><code>string</code></td>
+<td>Parent_cell</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>cpr_child_pattern</code></td>
+<td>Regex identifying a CellProfiler output file as a child object to merge onto the parent cell - the first capture group is used as the object's name. Matches everything except _cell.txt, _Image.txt, _Experiment.txt and _Object relationships.txt, which are handled separately.</td>
+<td><code>string</code></td>
+<td>^.*_([a-zA-Z]+\d*)\.txt$</td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<h2>QC report</h2>
+<table>
+<thead>
+<tr>
+<th>Parameter</th>
+<th>Description</th>
+<th>Type</th>
+<th>Default</th>
+<th>Required</th>
+<th>Hidden</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>qc_run</code></td>
+<td>Run the QC report subworkflow. Requires rn_cache_images=true, since it reads the measure_intensity parquet output produced inside finalize_images. Tab 1 (general QC) is always shown; tabs 2, 5, 7 (registration, intensities, debris) appear whenever their source columns are present in the measurements; tabs 3, 4, 6 (flatfield, decon, scaling) only appear if the corresponding optional pipeline stage actually ran.</td>
+<td><code>boolean</code></td>
+<td>True</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>qc_label</code></td>
+<td>Resource label for the QC report's own processes (selecting/rendering debris samples and building the final HTML) - these previously hardcoded the "tiny" label, which is undersized once real images/masks are actually being loaded.</td>
+<td><code>string</code></td>
+<td>normal</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>qc_n_sample_registration</code></td>
+<td>Number of registration images shown (click-through) in Tab 2, PER GROUP - Tab 2 shows the worst- and best-aligning fields separately, so 10 means 20 images. Fields are ranked by the percentage of their cells whose registration correlation clears sc_registration_thresh, so the examples are the actual extremes rather than a random sample.</td>
+<td><code>integer</code></td>
+<td>10</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>qc_min_cells_registration</code></td>
+<td>Minimum segmented cells a field needs before it is eligible as a Tab 2 registration example. A field with 3 cells, one of which aligns, scores 33% and would otherwise crowd the worst-aligning list with sparse fields rather than genuine misalignment.</td>
+<td><code>integer</code></td>
+<td>10</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>qc_n_sample_decon</code></td>
+<td>Number of fields used to build the before/after decon comparison images in Tab 4. The most cell-dense fields are picked (one field per well, spread across plates) - decon's effect can't be judged on a sparse field.</td>
+<td><code>integer</code></td>
+<td>10</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>qc_decon_crop_pct</code></td>
+<td>Center crop applied to each Tab 4 before/after decon image, as a % of the original width/height (100 = no crop). Decon's effect is often too subtle to see when the whole field is squeezed into a small QC thumbnail, so zooming into the middle of the field makes it easier to spot.</td>
+<td><code>number</code></td>
+<td>25</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>qc_plate_format</code></td>
+<td>Plate format used to lay out the Tab 1/5 per-plate heatmaps. 'auto' infers the format from the max row/col seen in the data; set explicitly to override.</td>
+<td><code>string</code></td>
+<td>auto</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>qc_n_sample_debris</code></td>
+<td>Number of highest-debris images (per channel, by debris_percentage) rendered as clickable examples in Tab 7</td>
+<td><code>integer</code></td>
+<td>10</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>qc_min_cells_per_well</code></td>
+<td>FAIL a well in rr__qc/well_qc.tsv when it has fewer segmented cells than this. Independent of qc_min_cells_registration (field eligibility for registration examples) and sc_offset_min_cells_per_well (dropping sparse control wells from the plate-offset mean), which serve other steps.</td>
+<td><code>integer</code></td>
+<td>50</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>qc_min_pct_registered</code></td>
+<td>FAIL a well when fewer than this percent of its cells clear sc_registration_thresh in every registration correlation column - the same rule filter_registration_correlation applies when selecting cells for scaling. Left blank and ignored when the run has no registration columns at all, so a single-cycle run is not penalised.</td>
+<td><code>number</code></td>
+<td>25</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>qc_min_signal_ratio</code></td>
+<td>A cell counts as low signal when its qc_signal_stat sits below this multiple of its OWN field's ch&lt;N&gt;__background_mean. Compared per field rather than per well or plate, since background varies field to field.</td>
+<td><code>number</code></td>
+<td>1.5</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>qc_max_pct_low_signal</code></td>
+<td>WARN a well when more than this percent of its cells are low signal (see qc_min_signal_ratio) in any checked channel. Warn rather than fail, because a dim channel is frequently legitimate - a marker genuinely absent in that well - so it is worth surfacing without failing the well.</td>
+<td><code>number</code></td>
+<td>25</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>qc_signal_stat</code></td>
+<td>Per-cell statistic compared against the field background in the intensity check (e.g. median, mean). Must be a stat measure_intensity actually computes, i.e. a ch&lt;N&gt;__&lt;stat&gt; column.</td>
+<td><code>string</code></td>
+<td>median</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>qc_intensity_skip_channels</code></td>
+<td>Comma-separated 0-indexed final channels to leave out of the intensity check, e.g. brightfield, where 'above background' is not a meaningful notion. Null checks every channel that has a background_mean measurement.</td>
 <td><code>string</code></td>
 <td></td>
 <td></td>

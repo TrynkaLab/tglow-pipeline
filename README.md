@@ -3,7 +3,7 @@
 > Check out our pre-print here: https://www.biorxiv.org/content/10.64898/2026.02.10.704860v1
 
 This repo contains the nextflow pipeline and binaries and scripts to run a tglow-pipeline instance for the analysis of high content imaging data.
-A detailed walkthrough of the steps, installation and configuration is given on the [wiki](https://github.com/TrynkaLab/tglow-pipeline/wiki) and a full list of options can be found in [docs/parameters.md](docs/parameters.md). A guided tutorial with example data is available [here](https://github.com/TrynkaLab/tglow-pipeline/wiki/7-Guided-example)
+A detailed walkthrough of the steps, installation and configuration is given in the [documentation](https://trynkalab.github.io/software/tglow-pipeline/index.html) and a full list of options can be found [here](https://trynkalab.github.io/software/tglow-pipeline/parameters.html). A guided tutorial with example data is available [here](https://trynkalab.github.io/software/tglow-pipeline/guided-example.html)
 
 There are three components to the overall workflow
 1. [tglow-pipeline](https://github.com/TrynkaLab/tglow-pipeline) - Nextflow files and Python scripts for running pipeline processes
@@ -12,11 +12,11 @@ There are three components to the overall workflow
 
 
 # Installation & dependencies
-See [here](https://github.com/TrynkaLab/tglow-pipeline/wiki/1-Installation) for full install instructions of all pipeline components.
+See [here](https://trynkalab.github.io/software/tglow-pipeline/installation.html) for full install instructions of all pipeline components.
 
 # Pipeline overview
 
-The following readme gives a high level overview, for more detailed guide please see the wiki. The pipeline consists of two main stages:
+The following readme gives a high level overview, for more detailed guide please see the [documentation](https://trynkalab.github.io/software/tglow-pipeline/index.html). The pipeline consists of two main stages:
 - stage: prepare and standardize raw images into a well/field-organized OME-TIFF layout with metadata.
 - run_pipeline: perform image processing and feature extraction on the staged images.
 
@@ -34,7 +34,7 @@ Both stages are implemented as Nextflow workflows and can be run independently u
 ## 1) stage
 Purpose: Stage Revity/PerkinElmer (currently Phenix or Operetta) acquisitions into a reproducible plate/row/col/field.ome.tiff structure and capture metadata (channel names, pixel sizes, channel order, original index files).
 
--> If you don't have a Phenix or Operetta export, you can skip this step, but will need to organize the images using your own script. See more details [here](https://github.com/TrynkaLab/tglow-pipeline/wiki/3-Staging-data)
+-> If you don't have a Phenix or Operetta export, you can skip this step, but will need to organize the images using your own script. See more details [here](https://trynkalab.github.io/software/tglow-pipeline/staging-data.html)
 
 Input:
 - PerkinElmer index.xml / index.idx.xml and raw instrument files (or manually organized raw files).
@@ -85,13 +85,13 @@ Main processing steps (in typical execution order — each step can be enabled/d
    - Outputs: h5 file with fully processed cellcrops   
 
 # Options
-See nextflow.config or the [docs/parameters.md](docs/parameters.md) for available options and their descriptions.
+See nextflow.config or the [parameter documentation](https://trynkalab.github.io/software/tglow-pipeline/parameters.html) for available options and their descriptions.
 
 # Quick Usage
 
 Prerequisites:
 - Nextflow and conda
-- Completed [install instructions](https://github.com/TrynkaLab/tglow-pipeline/wiki/1_installation)
+- Completed [install instructions](https://trynkalab.github.io/software/tglow-pipeline/installation.html)
 
 I strongly reccomend to configure through a configuration file, altough parameters can be overridden on the commandline. I would reccomend a project structure as follows:
 
@@ -134,7 +134,7 @@ run </path/to/main.nf> \
 ```
 
 # Getting help
-See [known issues and notes](https://github.com/TrynkaLab/tglow-pipeline/wiki/Kown-issues). If you find an issue please raise it on the git or contact us directly.
+See [known issues and notes](https://trynkalab.github.io/software/tglow-pipeline/known-issues.html). If you find an issue please raise it on the git or contact us directly.
 
 # Authors:
 - Olivier Bakker
