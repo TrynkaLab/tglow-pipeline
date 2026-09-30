@@ -64,6 +64,7 @@ def main(args):
         # panel saying nothing was raised - see build_scaling_tab's warnings_checked.
         scaling_warnings_paths=[p for p in (args.scaling_warnings or []) if resolve_optional(p)] if args.scaling_warnings else None,
         debris_samples_dir=resolve_optional(args.debris_samples_dir),
+        well_qc_path=resolve_optional(args.well_qc),
         pipeline_version=args.pipeline_version,
     )
 
@@ -87,6 +88,9 @@ if __name__ == "__main__":
     parser.add_argument("--qc_debris_max_pct", type=float, default=10.0, help="Max ch<N>__debris_percentage for an image to count as passed")
     parser.add_argument("--qc_debris_min_ratio", type=float, default=1.2, help="Min ch<N>__threshold_mean_ratio for an image to count as passed")
     parser.add_argument("--debris_samples_dir", default=None, help="Output dir of the qc_debris_samples process (highest-debris overlay PNGs), or a NO_X placeholder")
+
+    # Well QC tab, also summarised in Tab 1
+    parser.add_argument("--well_qc", default=None, help="well_qc.tsv written by build_well_qc.py")
 
     # Tab 2: registration
     parser.add_argument("--registration_manifest", default=None, help="rn_manifest_registration.tsv path, or a NO_X placeholder")

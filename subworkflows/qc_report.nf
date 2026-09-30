@@ -30,6 +30,7 @@ workflow qc_report {
         measured_images_and_masks      // tuple(well, images, masks) - finalize_images.out.measured_images_and_masks
                                        // (the exact images measure_intensity measured, NOT necessarily the final
                                        // rescaled images - see finalize_images.nf's comment on that emit)
+        well_index_file                // well_index.tsv (<plate> <well> of every well set up to be processed) - setup.out.well_index_file
 
     main:
         //------------------------------------------------------------------------
@@ -219,8 +220,10 @@ workflow qc_report {
         // Render
         //------------------------------------------------------------------------
         // Per-well QC table - independent of the report itself, driven by the same
-        // aggregated measurements and the same blacklist.
-        qc_well_table(measurements_dir, blacklist_file)
+        // aggregated measurements and the same blacklist. The well index and registration
+        // manifest let it flag wells that never made it to the measurements. Also fed into
+        // the report, for the Well QC tab and Tab 1's failed/warned well counts.
+        qc_well_table(measurements_dir, blacklist_file, well_index_file, manifest_registration_file)
 
         qc_render_report(
             measurements_dir,
@@ -243,6 +246,7 @@ workflow qc_report {
             scaling_index_file,
             scaling_warnings,
             debris_images,
+            qc_well_table.out,
             workflow.manifest.version ?: "unknown",
         )
 

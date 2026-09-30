@@ -225,6 +225,7 @@ process qc_render_report {
         // list stages nothing and the glob below then expands to no files.
         path scaling_warnings, stageAs: "scaling_warnings/warn*.tsv"
         path debris_pngs, stageAs: "debris_samples/*"
+        path well_qc
         val pipeline_version
     output:
         path "qc_report.html"
@@ -262,7 +263,8 @@ process qc_render_report {
         --scaling_index ${scaling_index} \
         --sc_params '${sc_params_json}' \
         ${warnings_flag} \
-        --debris_samples_dir debris_samples
+        --debris_samples_dir debris_samples \
+        --well_qc ${well_qc}
         """
     stub:
         """
@@ -284,6 +286,8 @@ process qc_well_table {
     input:
         path plate_dirs, stageAs: "measurements/*"
         path blacklist_file
+        path well_index_file
+        path registration_manifest
     output:
         path "well_qc.tsv"
     script:
@@ -299,10 +303,15 @@ process qc_well_table {
         --min_signal_ratio $params.qc_min_signal_ratio \
         --max_pct_low_signal $params.qc_max_pct_low_signal \
         --signal_stat $params.qc_signal_stat \
+        --well_index $well_index_file \
         """
 
         if (blacklist_file.name != "NO_BLACKLIST") {
             cmd += " --blacklist $blacklist_file"
+        }
+
+        if (registration_manifest.name != "NO_REGISTRATION_MANIFEST") {
+            cmd += " --registration_manifest $registration_manifest"
         }
 
         if (params.qc_intensity_skip_channels != null) {

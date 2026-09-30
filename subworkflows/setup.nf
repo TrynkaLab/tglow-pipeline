@@ -95,6 +95,14 @@ workflow setup {
         well_channel = manifests_in.flatMap{ manifest_path -> manifest_path.splitCsv(header:["well", "row", "col", "plate"], sep:"\t")}
             .map{ row -> Well.fromMap(well: row.well, row: row.row, col: row.col, plate: row.plate) }
 
+        // Every <plate>:<well> present on disk, taken before the blacklist so a blacklisted
+        // query well doesn't also drop its reference well - its images are still there
+        // for registration to read, as before
+        indexed_wells = well_channel
+            .map{ well -> well.key }
+            .collect()
+            .map{ keys -> keys.toSet() }
+
         // Filter blacklist. Blacklist read into arrat of <plate>:<well>
         if (params.rn_blacklist != null) {
             blacklist = readBlacklist(params.rn_blacklist)
@@ -109,6 +117,34 @@ workflow setup {
 
         // Add the plate for easier combining later
         well_channel = well_channel.map{ row -> tuple(row.plate, row) }
+
+        // <plate> <well> of every well that will be processed (post blacklist/rn_wells), taken
+        // before the cycle filter below so the well QC table can still flag wells missing a
+        // cycle, and wells that never got measured
+        well_index_file = well_channel
+            .map { plate, well -> "${plate}\t${well.well}" }
+            .collectFile(name: 'well_index.tsv', newLine: true, sort: true)
+
+        // Drop wells not imaged in every cycle of their registration group - reference and
+        // query plates alike, so nothing downstream (decon, cellpose, registration) runs on
+        // a well that can't be merged. Plates outside any group are left untouched
+        if (params.rn_manifest_registration != null) {
+            // plate -> [ref_plate, qry_plates...] of the group it belongs to
+            plate_groups = manifest_registration
+                .map{ reg -> [reg.ref_plate] + reg.qry_plates }
+                .collect(flat: false)
+                .map{ groups -> groups.collectEntries{ g -> g.collectEntries{ p -> [(p): g] } } }
+
+            well_channel = well_channel
+                .combine(indexed_wells)
+                .combine(plate_groups)
+                .filter{ plate, well, indexed, groups ->
+                    def missing = (groups.get(plate) ?: []).findAll{ p -> !indexed.contains("${p}:${well.well}".toString()) }
+                    if (missing) log.warn("Skipping ${well.key}: well not imaged in cycle plate(s) ${missing.join(', ')}")
+                    return !missing
+                }
+                .map{ plate, well, indexed, groups -> tuple(plate, well) }
+        }
         
         
         // Deterministic plate -> plate_id (P1, P2, ...) lookup
@@ -118,6 +154,7 @@ workflow setup {
         // plate's cellprofiler tasks finish). Setting groupTuple's size per-plate
         // via groupKey lets a plate's group emit as soon as its own wells are done,
         // instead of groupTuple waiting for cellprofiler_out to close entirely.
+        // Counted after the cycle filter, so dropped wells aren't waited on.
         plate_well_counts = well_channel
             .map { plate, well -> tuple(plate, 1) }
             .groupTuple(by: 0)
@@ -130,6 +167,7 @@ workflow setup {
         well_channel=well_channel
         plate_index_map=plate_index_map
         plate_well_counts=plate_well_counts
+        well_index_file=well_index_file
 
         // File channels
         manifest_registration_file=manifest_registration_file

@@ -48,6 +48,7 @@ workflow run_pipeline {
         well_channel = setup.out.well_channel
         plate_index_map = setup.out.plate_index_map
         plate_well_counts = setup.out.plate_well_counts
+        well_index_file = setup.out.well_index_file
 
         // Channels with file objects
         manifest_registration_file = setup.out.manifest_registration_file
@@ -327,6 +328,7 @@ workflow run_pipeline {
                 finalize_images.out.scaling_index_file,
                 finalize_images.out.scaling_warnings,
                 finalize_images.out.measured_images_and_masks,
+                well_index_file,
             )
         }
 
