@@ -14,6 +14,11 @@ ImageQuery machinery measure_well itself uses (read_stack returns a proper CZYX
 array via OME-aware axis resolution), rather than a raw tifffile.imread that has
 no way to know which axis is actually the channel axis.
 
+3D input (Z > 1) is supported: the debris mask is computed over the full
+volume, same as measure_intensity, and displayed as a max-intensity projection
+with the debris mask outlined wherever it occurs in any plane. The outline
+therefore covers more area than the voxel-based debris_percentage reflects.
+
 Output filename (<plate>_<well>_<field>_ch<channel>_<sample_class>_pct<debris_percentage>_ratio<threshold_ratio>_debris.png)
 is the exact naming convention tglow.qc.tab_debris.sample_debris_images expects -
 same "encode identifying metadata in the filename" convention
@@ -66,6 +71,13 @@ def main(args):
     display_img = masks["image"]
     debris_mask = masks["debris_mask"]
 
+    # 3D input: the debris mask is computed over voxels, but imshow/contour
+    # need 2D - show the MIP with the debris mask projected over Z (any plane)
+    is_3d = display_img.ndim == 3
+    if is_3d:
+        display_img = display_img.max(axis=0)
+        debris_mask = debris_mask.any(axis=0)
+
     os.makedirs(args.output, exist_ok=True)
 
     finite = display_img[np.isfinite(display_img)]
@@ -79,8 +91,9 @@ def main(args):
     for ax in (ax_without, ax_with):
         im = ax.imshow(display_img, cmap="gray", vmin=0, vmax=vmax)
         ax.axis("off")
-    ax_without.set_title("Without debris mask")
-    ax_with.set_title("With debris mask")
+    mip_label = " (MIP)" if is_3d else ""
+    ax_without.set_title(f"Without debris mask{mip_label}")
+    ax_with.set_title(f"With debris mask{mip_label}")
     if debris_mask.any():
         ax_with.contour(debris_mask, colors="red", linewidths=0.8)
     fig.colorbar(im, ax=[ax_without, ax_with], shrink=0.8, label="Intensity")

@@ -10,10 +10,16 @@ channel_indices.tsv/build_object_features_wide et al. below)
 -------
 object_features
     Cell-level measurements, one row per cell. Per channel:
-    ch{N}__mean, ch{N}__median, ch{N}__min, ch{N}__max, ch{N}__q25, ch{N}__q75. Registration
+    ch{N}__mean, ch{N}__median, ch{N}__min, ch{N}__max, ch{N}__q5, ch{N}__q25, ch{N}__q75, ch{N}__q95. Registration
     correlation is reported once per cell (not per channel) and per query
     cycle as ch{ref}_ch{qry}__registration_corr, ref being the 0-indexed
     --ref-nucl-channel and qry each entry of --qry-nucl-channel.
+    Morphology: centroid_x, centroid_y, centroid_z (0 for 2D input), area
+    (pixel count for 2D, voxel count for 3D), n_nuclei.
+
+Input may be 2D (images CYX / CZYX with Z=1, masks YX) or 3D (images CZYX,
+masks ZYX). 3D input is measured over voxels, not a projection - every stat
+below is then per-volume rather than per-plane.
 
 image_features
     Image-level measurements, one row per field. Per channel, for the
@@ -55,6 +61,9 @@ from tglow.io.tglow_io import AICSImageReader
 logging.basicConfig(format="%(asctime)s %(levelname)s %(message)s")
 LOGGER = logging.getLogger(__name__)
 LOGGER.setLevel(logging.DEBUG)
+
+# Per-cell, per-channel intensity stats (column order of the long cell_measurement frame)
+INTENSITY_STATS = ("mean", "median", "min", "max", "q5", "q25", "q75", "q95")
 
 # ============================================================
 # Preparation / helper functions
@@ -111,24 +120,24 @@ def configure_indices(value, available_indices, name):
 
 def prepare_image(image):
     """
-    Convert a TGlow image stack to CYX format.
+    Convert a TGlow image stack to CYX (2D) or CZYX (3D) format.
 
     Accepted input:
         (C, Y, X)
-        (C, Z, Y, X) where Z == 1
+        (C, Z, Y, X)
+
+    A singleton Z is dropped so 2D input stays CYX; Z > 1 is kept as-is.
 
     Returns
     -------
     numpy.ndarray
-        Image with shape (C, Y, X).
+        Image with shape (C, Y, X) or (C, Z, Y, X).
     """
     image = np.asarray(image)
 
     if image.ndim == 4:
-        if image.shape[1] != 1:
-            raise ValueError(f"Expected Z dimension to be 1, got shape {image.shape}")
-
-        image = image[:, 0, :, :]
+        if image.shape[1] == 1:
+            image = image[:, 0, :, :]
 
     elif image.ndim != 3:
         raise ValueError(f"Expected image with 3 or 4 dimensions, got shape {image.shape}")
@@ -138,7 +147,7 @@ def prepare_image(image):
 
 def prepare_mask(mask, name):
     """
-    Convert a segmentation mask to YX format.
+    Convert a segmentation mask to YX (2D) or ZYX (3D) format.
     """
     mask = np.asarray(mask)
 
@@ -146,18 +155,25 @@ def prepare_mask(mask, name):
         return mask
 
     mask = np.squeeze(mask)
-    if mask.ndim != 2:
-        raise ValueError(f"{name} must be 2D after squeezing. Got shape {mask.shape}")
+    if mask.ndim not in (2, 3):
+        raise ValueError(f"{name} must be 2D or 3D after squeezing. Got shape {mask.shape}")
 
     return mask
 
 
-def map_nuclei_to_cells(cell_mask, nucl_mask):
+def map_nuclei_to_cells(cell_mask, nucl_mask, cell_slices=None):
     """
     Map nuclei to cells.
 
     A nucleus is assigned to a cell if nucleus pixels occur
     within that cell's segmentation mask.
+
+    Parameters
+    ----------
+    cell_slices : dict, optional
+        cell label -> bounding-box slice tuple (regionprops "slice"), used to
+        crop each lookup instead of scanning the whole mask per cell.
+        Computed from cell_mask when not given.
 
     Returns
     -------
@@ -172,19 +188,18 @@ def map_nuclei_to_cells(cell_mask, nucl_mask):
     nucl_mask = prepare_mask(nucl_mask, "nucl_mask")
 
     if cell_mask.shape != nucl_mask.shape:
-        raise ValueError(
-            f"Cell mask shape {cell_mask.shape} does not match nucleus mask shape {nucl_mask.shape}"
-        )
+        raise ValueError( f"Cell mask shape {cell_mask.shape} does not match nucleus mask shape {nucl_mask.shape}")
 
-    cell_labels = np.unique(cell_mask)
-    cell_labels = cell_labels[cell_labels != 0]
+    if cell_slices is None:
+        props = regionprops_table(cell_mask, properties=("label", "slice"))
+        cell_slices = dict(zip(props["label"], props["slice"]))
 
     results = []
 
-    for cell_label in cell_labels:
-        cell_region = cell_mask == cell_label
+    for cell_label, cell_slice in cell_slices.items():
+        cell_region = cell_mask[cell_slice] == cell_label
 
-        nucleus_labels = np.unique(nucl_mask[cell_region])
+        nucleus_labels = np.unique(nucl_mask[cell_slice][cell_region])
         nucleus_labels = nucleus_labels[nucleus_labels != 0]
 
         results.append({"cell_label": int(cell_label), "nucleus_labels": nucleus_labels.tolist(), "n_nuclei": len(nucleus_labels)})
@@ -298,13 +313,13 @@ def measure_cell_features(
     Parameters
     ----------
     image : numpy.ndarray
-        Image with shape (C, Y, X).
+        Image with shape (C, Y, X) or (C, Z, Y, X).
 
     cell_mask : numpy.ndarray
-        Cell segmentation mask.
+        Cell segmentation mask, (Y, X) or (Z, Y, X) matching image.
 
     nucl_mask : numpy.ndarray
-        Nuclear segmentation mask.
+        Nuclear segmentation mask, same shape as cell_mask.
 
     channel_list : list of int
         Channels to measure.
@@ -325,6 +340,8 @@ def measure_cell_features(
     pandas.DataFrame
         One row per cell x channel, with one registration_columns() column
         per query cycle (the same value stamped on each of a cell's rows).
+        For 3D input, area is a voxel count and centroid_z is the z
+        centroid; for 2D input centroid_z is 0.
     """
     image = prepare_image(image)
     cell_mask = prepare_mask(cell_mask, "cell_mask")
@@ -340,90 +357,79 @@ def measure_cell_features(
         raise IndexError("Registration channels exceed image dimensions.")
 
     # Cell morphology
-    props = regionprops_table(cell_mask, properties=("label", "centroid", "area"))
+    # "slice" is each cell's bounding box, used below to crop every per-cell
+    # lookup instead of comparing against the whole field/volume per cell
+    props = regionprops_table(cell_mask, properties=("label", "centroid", "area", "slice"))
     morphology = pd.DataFrame(props)
-    morphology = morphology.rename(columns={"label": "cell_label", "centroid-0": "centroid_y", "centroid-1": "centroid_x"})
+
+    if cell_mask.ndim == 3:
+        centroid_names = {"centroid-0": "centroid_z", "centroid-1": "centroid_y", "centroid-2": "centroid_x"}
+    else:
+        centroid_names = {"centroid-0": "centroid_y", "centroid-1": "centroid_x"}
+
+    morphology = morphology.rename(columns={"label": "cell_label", **centroid_names})
+
+    # Always present so the output schema doesn't depend on dimensionality.
+    # 0 rather than NaN: centroid_z is a pivot index column in
+    # build_object_features_wide, and pivot_table drops rows with a NaN key.
+    if "centroid_z" not in morphology.columns:
+        morphology["centroid_z"] = 0.0
 
     # Nucleus-to-cell mapping
-    nucleus_mapping = map_nuclei_to_cells(cell_mask, nucl_mask)
+    cell_slices = dict(zip(morphology["cell_label"], morphology["slice"]))
+    nucleus_mapping = map_nuclei_to_cells(cell_mask, nucl_mask, cell_slices)
     morphology = morphology.merge(nucleus_mapping, on="cell_label", how="left")
     morphology["n_nuclei"] = morphology["n_nuclei"].fillna(0).astype(int)
 
     # Per-cell measurements
     rows = []
 
-    ref_image = image[ref_nucl_channel]
     reg_cols = registration_columns(ref_nucl_channel, qry_nucl_channels)
 
-    for _, cell in morphology.iterrows():
+    for cell_label, cell_slice in zip(morphology["cell_label"], morphology["slice"]):
+        cell_image = image[(slice(None),) + tuple(cell_slice)]
+        cell_region = cell_mask[cell_slice] == cell_label
+        
+        # Find the nucleus region overlapping the cell
+        nucleus_region = (nucl_mask[cell_slice] > 0) & cell_region
 
-        cell_label = int(cell["cell_label"])
-        cell_region = cell_mask == cell_label
+        # Cells without a nucleus fall back to the whole cell, for both
+        # registration and "nucleus" channels
+        nucleus_mask = nucleus_region if nucleus_region.any() else cell_region
 
-        nucleus_region = (nucl_mask > 0) & cell_region
-
-        if np.any(nucleus_region):
-            registration_region = nucleus_region
-        else:
-            registration_region = cell_region
-
-        ref_region = ref_image[registration_region]
+        # Measure registration 
+        ref_region = cell_image[ref_nucl_channel][nucleus_mask]
         corr_registration = {}
         for reg_col, qry_channel in zip(reg_cols, qry_nucl_channels):
-            qry_values = image[qry_channel][registration_region]
+            qry_values = cell_image[qry_channel][nucleus_mask]
             valid_registration = np.isfinite(ref_region) & np.isfinite(qry_values)
             ref_values = ref_region[valid_registration]
             qry_values = qry_values[valid_registration]
             corr_registration[reg_col] = np.corrcoef(ref_values, qry_values)[0, 1] if len(ref_values) > 1 else np.nan
 
+        # Measure intensities
         for channel in channel_list:
-
-            if intensity_mask.get(channel, "cell") == "nucleus":
-                measurement_region = nucleus_region
-
-                if not np.any(measurement_region):
-                    measurement_region = cell_region
-            else:
-                measurement_region = cell_region
-
-            values = image[channel][measurement_region]
+            # Every channel has an entry - validated in measure_well
+            region = nucleus_mask if intensity_mask[channel] == "nucleus" else cell_region
+            values = cell_image[channel][region]
             values = values[np.isfinite(values) & (values != 0)]
 
-            if values.size == 0:
-                intensity_mean = np.nan
-                intensity_median = np.nan
-                intensity_min = np.nan
-                intensity_max = np.nan
-                intensity_q25 = np.nan
-                intensity_q75 = np.nan
+            if values.size:
+                # One sort for all quantiles; percentiles 0/100 are exactly min/max
+                q0, q5, q25, q50, q75, q95, q100 = np.percentile(values, [0, 5, 25, 50, 75, 95, 100])
+                stats = dict(zip(INTENSITY_STATS, (values.mean(), q50, q0, q100, q5, q25, q75, q95)))
             else:
-                intensity_mean = np.mean(values)
-                intensity_median = np.median(values)
-                intensity_min = np.min(values)
-                intensity_max = np.max(values)
-                intensity_q25 = np.percentile(values, 25)
-                intensity_q75 = np.percentile(values, 75)
+                stats = dict.fromkeys(INTENSITY_STATS, np.nan)
 
-            rows.append({
-                "cell_label": cell_label,
-                "channel": channel,
-                "intensity_mean": intensity_mean,
-                "intensity_median": intensity_median,
-                "intensity_min": intensity_min,
-                "intensity_max": intensity_max,
-                "intensity_q25": intensity_q25,
-                "intensity_q75": intensity_q75,
-                **corr_registration
-            })
+            rows.append({"cell_label": int(cell_label), "channel": channel, **stats, **corr_registration})
 
-    morphology_columns = ["cell_label", "centroid_y", "centroid_x", "area", "n_nuclei"]
+    morphology_columns = ["cell_label", "centroid_z", "centroid_y", "centroid_x", "area", "n_nuclei"]
 
     # No cells in this field; return an empty frame with the full schema
     if not rows:
         LOGGER.warning("No cells found in cell mask, returning empty cell measurements")
 
-        measurement_columns = ["channel", "intensity_mean", "intensity_median", "intensity_min",
-                               "intensity_max", "intensity_q25", "intensity_q75"] + reg_cols
+        measurement_columns = ["channel", *INTENSITY_STATS] + reg_cols
 
         return pd.DataFrame(columns=["cell_label"] + measurement_columns + morphology_columns[1:])
 
@@ -445,7 +451,9 @@ def measure_image_features(image, channel_list):
     Parameters
     ----------
     image : numpy.ndarray
-        Image with shape (C, Y, X).
+        Image with shape (C, Y, X) or (C, Z, Y, X). A single-channel array
+        must still carry its channel axis (e.g. arr[np.newaxis]) - a bare
+        (Z, Y, X) would be read as (C, Y, X).
 
     channel_list : list of int
         Channels to measure.
@@ -455,12 +463,7 @@ def measure_image_features(image, channel_list):
     pandas.DataFrame
         One row per channel.
     """
-    image = np.asarray(image)
-
-    if image.ndim == 2:
-        image = image[np.newaxis, :, :]
-    else:
-        image = prepare_image(image)
+    image = prepare_image(image)
 
     if max(channel_list) >= image.shape[0]:
         raise IndexError(f"Requested channel exceeds image dimensions: {image.shape}")
@@ -636,16 +639,18 @@ def calculate_debris_mask(
     Parameters
     ----------
     image : np.ndarray
-        Image with shape (C, Y, X) or (C, 1, Y, X).
+        Image with shape (C, Y, X) or (C, Z, Y, X).
 
     cell_mask : np.ndarray
-        2D labelled cell segmentation mask.
+        Labelled cell segmentation mask, (Y, X) or (Z, Y, X) matching image.
 
     channel : int
         Single channel index to process.
 
     cellmask_expansion : int
-        Number of pixels used to dilate the cell mask.
+        Number of pixels used to dilate the cell mask. For 3D masks the
+        dilation is applied in XY only, plane by plane - Z spacing is
+        usually coarser than XY, and the voxel size isn't known here.
         Default = 0.
 
     method : str
@@ -691,8 +696,8 @@ def calculate_debris_mask(
     image = prepare_image(image)
     cell_mask = prepare_mask(cell_mask, "cell_mask")
 
-    if image.shape[-2:] != cell_mask.shape:
-        raise ValueError(f"Image and cell mask dimensions do not match: {image.shape[-2:]} vs {cell_mask.shape}")
+    if image.shape[1:] != cell_mask.shape:
+        raise ValueError(f"Image and cell mask dimensions do not match: {image.shape[1:]} vs {cell_mask.shape}")
 
     # Validate channel
     n_channels = image.shape[0]
@@ -723,12 +728,17 @@ def calculate_debris_mask(
     cell_binary = cell_mask > 0
 
     if cellmask_expansion > 0:
-        cell_extended = dilation(cell_binary, footprint=disk(cellmask_expansion))
+        footprint = disk(cellmask_expansion)
+        if cell_binary.ndim == 3:
+            footprint = footprint[np.newaxis]
+        cell_extended = dilation(cell_binary, footprint=footprint)
     else:
         cell_extended = cell_binary.copy()
 
     # Define background / cell-free region
-    cur_img = image[channel].astype(float)
+    # Kept in its native dtype (a view, not a float copy of the whole
+    # field/volume) - only the selected pixels are cast to float below.
+    cur_img = image[channel]
     background_mask = ~cell_extended
 
     # Valid image pixels
@@ -743,7 +753,7 @@ def calculate_debris_mask(
 
     # Cell-free region containing background + debris
     valid_background_mask = background_mask & valid_image_mask
-    values = cur_img[valid_background_mask]
+    values = cur_img[valid_background_mask].astype(float)
 
     # Handle no valid background pixels
     if values.size == 0:
@@ -906,11 +916,10 @@ def _pivot_channel_stats(df, meta_cols, stat_cols):
 def build_object_features_wide(cell_measurement, ref_nucl_channel, qry_nucl_channels):
     """Pivot cell_measurement (one row per cell x channel) to one row per cell.
 
-    intensity_mean/median/min/max/q25/q75 are renamed to bare mean/median/min/max/
-    q25/q75 so they land on ch{N}__max etc - matching sc_autoscale_q1's default
-    ("max") and the same bare stat names image_features uses, rather than
-    introducing a distinct ch{N}__intensity_max form calculate_scaling_factors
-    wouldn't resolve out of the box.
+    The INTENSITY_STATS columns use bare names (mean/median/...) so they land on
+    ch{N}__max etc - matching sc_autoscale_q1's default ("max") and the same bare
+    stat names image_features uses, rather than a distinct ch{N}__intensity_max
+    form calculate_scaling_factors wouldn't resolve out of the box.
 
     Registration correlation is measured once per cell per query cycle (from
     ref_nucl_channel vs each of qry_nucl_channels - see measure_cell_features),
@@ -923,22 +932,11 @@ def build_object_features_wide(cell_measurement, ref_nucl_channel, qry_nucl_chan
     cycle (see registration_columns).
     """
     meta_cols = ["plate", "row", "col", "well", "field", "plate_well_field",
-                 "cell_label", "centroid_x", "centroid_y", "area", "n_nuclei"]
-    stat_cols = ["mean", "median", "min", "max", "q25", "q75"]
-
-    df = cell_measurement.rename(columns={
-        "intensity_mean": "mean",
-        "intensity_median": "median",
-        "intensity_min": "min",
-        "intensity_max": "max",
-        "intensity_q25": "q25",
-        "intensity_q75": "q75",
-    })
-
-    wide = _pivot_channel_stats(df, meta_cols, stat_cols)
+                 "cell_label", "centroid_x", "centroid_y", "centroid_z", "area", "n_nuclei"]
+    wide = _pivot_channel_stats(cell_measurement, meta_cols, list(INTENSITY_STATS))
 
     reg_cols = registration_columns(ref_nucl_channel, qry_nucl_channels)
-    registration = df[meta_cols + reg_cols].drop_duplicates(subset=meta_cols)
+    registration = cell_measurement[meta_cols + reg_cols].drop_duplicates(subset=meta_cols)
 
     return wide.merge(registration, on=meta_cols, how="left")
 
@@ -1153,8 +1151,17 @@ def measure_well(
         image = image_reader.read_stack(image_query)
         image = prepare_image(image)
 
-        cell_mask = cell_reader.read_stack(image_query)
-        nucl_mask = nucl_reader.read_stack(image_query)
+        # Prepared once here rather than re-squeezed by every helper below
+        cell_mask = prepare_mask(cell_reader.read_stack(image_query), "cell_mask")
+        nucl_mask = prepare_mask(nucl_reader.read_stack(image_query), "nucl_mask")
+
+        # A 3D image with 2D masks (or vice versa) would otherwise fail with a
+        # bare shape mismatch deep inside a helper - say what's actually wrong
+        if image.ndim - 1 != cell_mask.ndim or cell_mask.ndim != nucl_mask.ndim:
+            raise ValueError(
+                f"Image and masks must both be 2D or both be 3D for field {field_number}: "
+                f"image {image.shape} (C first), cell mask {cell_mask.shape}, nucleus mask {nucl_mask.shape}"
+            )
 
         # 7.2 Cell-level measurement
         df_cell_field = measure_cell_features(
@@ -1176,7 +1183,7 @@ def measure_well(
         df_cell_field["plate_well_field"] = df_cell_field["plate"].astype(str) + "_" + df_cell_field["well"].astype(str) + "_" + df_cell_field["field"].astype(str)
 
         # Re-order so metadata cols come first
-        metadata_cols = ["plate", "row", "col", "well", "field","channel", "cell_label"] + reg_cols + ['centroid_x','centroid_y','area', 'n_nuclei']
+        metadata_cols = ["plate", "row", "col", "well", "field","channel", "cell_label"] + reg_cols + ['centroid_x','centroid_y','centroid_z','area', 'n_nuclei']
         df_cell_field = df_cell_field[metadata_cols + [c for c in df_cell_field.columns if c not in metadata_cols]]
 
         # 7.3 Calculate number of cells passing registration QC
@@ -1226,26 +1233,26 @@ def measure_well(
 
             # Background, debris retained
             background_no_debris_removal_ch = np.where(~cell_binary, image[ch], 0)
-            df_background_no_removal = measure_image_features(image=background_no_debris_removal_ch, channel_list=[0])
+            df_background_no_removal = measure_image_features(image=background_no_debris_removal_ch[np.newaxis], channel_list=[0])
             df_background_no_removal["image_type"] = "background"
             df_background_no_removal["debris_removal"] = False
 
             # Background, debris excluded
             background_debris_removal_ch = np.where((~cell_extended) & (~debris_mask_ch), image[ch], 0)
             
-            df_background_removal = measure_image_features(image=background_debris_removal_ch, channel_list=[0])
+            df_background_removal = measure_image_features(image=background_debris_removal_ch[np.newaxis], channel_list=[0])
             df_background_removal["image_type"] = "background"
             df_background_removal["debris_removal"] = True
 
             # All, debris retained
-            df_all_no_removal = measure_image_features(image=image[ch], channel_list=[0])
+            df_all_no_removal = measure_image_features(image=image[ch][np.newaxis], channel_list=[0])
             df_all_no_removal["image_type"] = "all"
             df_all_no_removal["debris_removal"] = False
 
             # All, debris excluded
             cell_expansion_ring = cell_extended & ~cell_binary
             all_debris_removal_ch = np.where(~(cell_expansion_ring | debris_mask_ch), image[ch], 0)
-            df_all_removal = measure_image_features(image=all_debris_removal_ch, channel_list=[0])
+            df_all_removal = measure_image_features(image=all_debris_removal_ch[np.newaxis], channel_list=[0])
 
             df_all_removal["image_type"] = "all"
             df_all_removal["debris_removal"] = True
