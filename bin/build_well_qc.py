@@ -27,7 +27,7 @@ Five checks, each contributing at most its own consequence:
 - not_measured (FAIL): a well set up to be processed in every cycle that has no
   measurements, e.g. a task that failed under an ignore errorStrategy. Needs --well_index.
 
-qc_verdict takes the worst consequence across the checks: blacklisted > fail > warn >
+Tripped checks are named in qc_flags_fail/qc_flags_warn. qc_verdict takes the worst consequence across the checks: blacklisted > fail > warn >
 pass. Blacklisted wells come from the blacklist file rather than the measurements - they
 were excluded before anything was measured - so they carry no metrics.
 """
@@ -51,9 +51,6 @@ KEY = ["plate", "well"]
 FIELD_KEY = ["plate", "well", "field"]
 
 CHANNEL_BACKGROUND_RE = re.compile(r"^ch(\d+)__background_mean$")
-
-# Worst-consequence ordering - a well takes the highest-ranked outcome any check produced.
-VERDICT_RANK = {"pass": 0, "warn": 1, "fail": 2, "blacklisted": 3}
 
 
 def parse_skip_channels(value):
@@ -141,51 +138,48 @@ def compute_pct_low_signal(cell_df, image_df, channels, stat, min_ratio):
 
 
 def assign_verdicts(table, low_signal_cols, min_cells, min_pct_registered, max_pct_low_signal):
-    """Worst-consequence verdict per well, plus a qc_flags column naming what tripped.
+    """Worst-consequence verdict per well, plus qc_flags_fail/qc_flags_warn naming what tripped.
 
     A check whose value is NaN (not measurable for that well) contributes nothing - it
     neither fails nor warns - so a single-cycle run isn't penalised for having no
-    registration data.
+    registration data. Blacklisted wells get no flags, the verdict already says why.
     """
-    verdicts, flags = [], []
+    verdicts, fail_flags, warn_flags = [], [], []
 
     for _, row in table.iterrows():
         if row.get("blacklisted", False):
             verdicts.append("blacklisted")
-            flags.append("blacklisted")
+            fail_flags.append("")
+            warn_flags.append("")
             continue
 
-        row_flags, worst = [], "pass"
+        fails, warns = [], []
 
         missing_cycles = row.get("missing_cycles", "")
         if isinstance(missing_cycles, str) and missing_cycles:
-            row_flags.append(f"missing_cycle:{missing_cycles}")
-            worst = "fail"
+            fails.append(f"missing_cycle:{missing_cycles}")
         elif not row.get("measured", True):
-            row_flags.append("not_measured")
-            worst = "fail"
+            fails.append("not_measured")
 
         # Blank for a well with no measurements - covered by the flags above
         if pd.notna(row["n_cells"]) and row["n_cells"] < min_cells:
-            row_flags.append(f"n_cells<{min_cells}")
-            worst = "fail"
+            fails.append(f"n_cells<{min_cells}")
 
         pct_reg = row.get("pct_registered", np.nan)
         if pd.notna(pct_reg) and pct_reg < min_pct_registered:
-            row_flags.append(f"pct_registered<{min_pct_registered}")
-            worst = "fail"
+            fails.append(f"pct_registered<{min_pct_registered}")
 
         for col in low_signal_cols:
             value = row.get(col, np.nan)
             if pd.notna(value) and value > max_pct_low_signal:
-                row_flags.append(f"{col}>{max_pct_low_signal}")
-                if VERDICT_RANK["warn"] > VERDICT_RANK[worst]:
-                    worst = "warn"
+                warns.append(f"{col}>{max_pct_low_signal}")
 
-        verdicts.append(worst)
-        flags.append(";".join(row_flags))
+        verdicts.append("fail" if fails else "warn" if warns else "pass")
+        fail_flags.append(";".join(fails))
+        warn_flags.append(";".join(warns))
 
-    table["qc_flags"] = flags
+    table["qc_flags_fail"] = fail_flags
+    table["qc_flags_warn"] = warn_flags
     table["qc_verdict"] = verdicts
     return table
 
@@ -317,7 +311,7 @@ def main():
 
     # Verdict up front, then the metrics behind it - channels in numeric order (ch2 before ch10)
     low_signal_cols = sorted(low_signal_cols, key=lambda c: int(c.removeprefix("pct_low_ch")))
-    cols = ["plate", "row", "col", "well", "n_cells", "qc_verdict", "qc_flags", "missing_cycles", "pct_registered"] + low_signal_cols
+    cols = ["plate", "row", "col", "well", "n_cells", "qc_verdict", "qc_flags_fail", "qc_flags_warn", "missing_cycles", "pct_registered"] + low_signal_cols
     table = table[[c for c in cols if c in table.columns]].sort_values(["plate", "row", "col"])
     table.to_csv(args.output, sep="\t", index=False, float_format="%.2f")
 
