@@ -54,6 +54,10 @@ process estimate_flatfield {
             cmd += " --merge_n $params.ff_merge_n"
         }
         
+        if (params.ff_seed != null) {
+            cmd += " --seed $params.ff_seed"
+        }
+        
         if (params.ff_degree) {
             cmd += " --degree $params.ff_degree"
         }

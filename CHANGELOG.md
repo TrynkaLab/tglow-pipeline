@@ -30,6 +30,7 @@
 - Updated to Nextflow 26.04
 
 ### Input & parameter changes
+- Added `ff_seed` to seed the random image sampling in flatfield estimation, so flatfields are reproducible between runs. Defaults to 42, set to null for the previous unseeded behaviour
 - Dropped `-entry` (no longer supported by NF > 26.04), added `--workflow` to control which workflow gets executed
 - Changed how PSFs are specified in the manifest, now in `<channel>=<path>` format; dropped `dc_channels` as it is no longer needed
 - Dropped `channels` column in manifest, it wasn't used

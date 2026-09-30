@@ -828,8 +828,15 @@ if __name__ == "__main__":
     parser.add_argument('--degree', help="[POLY only] The degree for the polynomial. If set to zero, uses PE poly (see docs)", default=0)
     parser.add_argument('--onemodel', help="[POLY only] Combine all images into one flat vector and fit on that", action='store_true', default=False)
     parser.add_argument('--flatfield', help="[TEST] Path to previous results", default=None)
+    parser.add_argument('--seed', help="Seed for the random image/plane sampling, set for reproducible flatfields. Defaults to unseeded", type=int, default=None)
 
     args = parser.parse_args()
+    
+    # Image sampling happens in CompoundImageProvider through the global random module,
+    # numpy seeded too for anything downstream drawing from np.random
+    if args.seed is not None:
+        random.seed(args.seed)
+        np.random.seed(args.seed)
     
     input=args.input
         
@@ -868,6 +875,7 @@ if __name__ == "__main__":
     print("gaussian blur:\t" + str(args.blur))
     print("sigma:\t" + str(args.sigma))
     print("bins:\t" + str(args.bins))
+    print("seed:\t\t" + str(args.seed))
     #print("degree:\t" + str(args.degree))
 
     print("-----------------------------------------------------------")
