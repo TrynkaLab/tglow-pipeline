@@ -50,15 +50,15 @@ imaging batch) every group has its own cycle 1, cycle 2, ..., so a single set
 of rows resolves for all of them. build_channel_lookups checks the groups
 actually agree on the resulting final indices rather than assuming it.
 
-Scope: at most one merged query plate PER reference-plate group is supported
-(measure_intensity_features_with_debris.py's CLI only accepts a single
---ref-nucl-channel/--qry-nucl-channel pair, applied globally to every well
-regardless of group) - a registration manifest row with more than one query
-plate is an error. A run can still have multiple independent reference-plate
-groups (e.g. one per imaging batch) - --channel_indices accepts one
-channel_indices.tsv per group, and every group is required to resolve to the
-*same* (ref, qry) nucleus channel pair, since that pair is only ever passed
-to measure_intensity once for the whole run.
+Scope: any number of merged query plates per reference-plate group - each
+query cycle's registration channel is resolved and passed as a
+comma-separated --qry-nucl-channel list, so measure_intensity reports one
+ch{ref}_ch{qry}__registration_corr column per query cycle. A run can still
+have multiple independent reference-plate groups (e.g. one per imaging
+batch) - --channel_indices accepts one channel_indices.tsv per group, and
+every group is required to resolve to the *same* ref channel and query
+channel list, since these are only ever passed to measure_intensity once for
+the whole run (applied globally to every well regardless of group).
 
 All reference-plate groups in a run must share the same channel/mask layout -
 the same requirement calculate_scaling_factors.py's channel_map makes (one
@@ -345,21 +345,23 @@ def build_intensity_mask(channel_indices, measure_in_by_channel):
 def resolve_nucl_channels(manifest_path, manifest_registration_path, plate_lookup):
     """Resolve --ref-nucl-channel/--qry-nucl-channel final ids.
 
-    measure_intensity requires a valid channel for both, so this always returns
-    a usable pair rather than refusing - it runs on every pipeline
-    configuration, registration or not.
+    Returns (ref_final, [qry_final, ...]) - one query channel per merged query
+    cycle, in registration manifest order. measure_intensity requires a valid
+    channel for both, so this always returns something usable rather than
+    refusing - it runs on every pipeline configuration, registration or not.
 
     With a registration manifest: resolves EVERY row (one per independent
     reference-plate group) using that row's OWN reference_channel/
-    query_channels - the channel actually used to align the two cycles, and
+    query_channels, pairing each query plate with its query channel - the
+    channel actually used to align that cycle to the reference, and
     the right proxy for whether registration held (measure_intensity's
     corr_registration purpose). Deliberately not each plate's cp_nucl_channel -
     a query plate's cp_nucl_channel is routinely "none" (segmentation only
     runs on the reference plate when registration is used), so that would
     fail on the normal case, not just an edge case. Every group must resolve
-    to the same (ref_final, qry_final) pair, since measure_intensity only
-    ever gets one global pair for the whole run - errors clearly, naming the
-    groups, if they disagree.
+    to the same ref channel and query channel list, since measure_intensity
+    only ever gets one global set for the whole run - errors clearly, naming
+    the groups, if they disagree.
 
     Without one: there is no second cycle to register against, so the pair is
     a self-correlation whatever it points at. Every plate that names a
@@ -410,10 +412,10 @@ def resolve_nucl_channels(manifest_path, manifest_registration_path, plate_looku
                 "either way, so the registration_corr column is a constant that "
                 "filter_registration_correlation keeps regardless."
             )
-            return 0, 0
+            return 0, [0]
 
         final = distinct.pop()
-        return final, final
+        return final, [final]
 
     manifest_registration = pd.read_csv(manifest_registration_path, sep="\t", dtype=str)
 
@@ -426,31 +428,30 @@ def resolve_nucl_channels(manifest_path, manifest_registration_path, plate_looku
         query_plates = [p.strip() for p in row["query_plates"].split(",")]
         query_channels = [c.strip() for c in row["query_channels"].split(",")]
 
-        if len(query_plates) != 1:
+        # validateInputs.nf already enforces this, but a silent zip() truncation
+        # would drop a cycle's registration QC without any error
+        if len(query_plates) != len(query_channels):
             raise ValueError(
-                f"Only a single merged query cycle is supported for measure_intensity, but the "
-                f"registration manifest's row for reference plate '{ref_plate}' lists "
-                f"{len(query_plates)} query plates: {query_plates}."
+                f"Registration manifest row for reference plate '{ref_plate}' lists "
+                f"{len(query_plates)} query plates but {len(query_channels)} query channels."
             )
 
-        qry_plate = query_plates[0]
-        ref_channel = int(row["reference_channel"])
-        qry_channel = int(query_channels[0])
-
-        ref_final = resolve_final_channel(ref_plate, ref_channel, None, plate_lookup, {}, key_col="plate")
-        qry_final = resolve_final_channel(qry_plate, qry_channel, None, plate_lookup, {}, key_col="plate")
-        resolved_by_ref_plate[ref_plate] = (ref_final, qry_final)
+        ref_final = resolve_final_channel(ref_plate, int(row["reference_channel"]), None, plate_lookup, {}, key_col="plate")
+        qry_finals = tuple(resolve_final_channel(qry_plate, int(qry_channel), None, plate_lookup, {}, key_col="plate")
+                           for qry_plate, qry_channel in zip(query_plates, query_channels))
+        resolved_by_ref_plate[ref_plate] = (ref_final, qry_finals)
 
     distinct_pairs = set(resolved_by_ref_plate.values())
     if len(distinct_pairs) > 1:
         raise ValueError(
             f"Registration groups resolve to different (ref, qry) nucleus channel final indices: "
             f"{resolved_by_ref_plate} - measure_intensity only supports one global "
-            f"--ref-nucl-channel/--qry-nucl-channel pair for the whole run, which requires every "
+            f"--ref-nucl-channel/--qry-nucl-channel set for the whole run, which requires every "
             f"reference-plate group to share the same channel layout."
         )
 
-    return distinct_pairs.pop()
+    ref_final, qry_finals = distinct_pairs.pop()
+    return ref_final, list(qry_finals)
 
 
 def main():
@@ -500,7 +501,7 @@ def main():
     if args.manifest_registration.split("/")[-1] != NO_REGISTRATION_MANIFEST:
         manifest_registration_path = args.manifest_registration
 
-    ref_nucl_channel, qry_nucl_channel = resolve_nucl_channels(args.manifest, manifest_registration_path, plate_lookup)
+    ref_nucl_channel, qry_nucl_channels = resolve_nucl_channels(args.manifest, manifest_registration_path, plate_lookup)
 
     # Unquoted on purpose: intensity.nf substitutes this whole file unquoted
     # (`$(cat $extra_args)`) so the flags split into separate argv entries, and
@@ -508,7 +509,7 @@ def main():
     # argparse's value.
     extra_args = (
         f"--ref-nucl-channel {ref_nucl_channel} "
-        f"--qry-nucl-channel {qry_nucl_channel}"
+        f"--qry-nucl-channel {','.join(str(c) for c in qry_nucl_channels)}"
     )
     with open(args.output_extra_args, "w") as f:
         f.write(extra_args)

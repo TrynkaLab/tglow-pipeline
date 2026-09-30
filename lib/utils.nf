@@ -18,19 +18,24 @@ def parseManifestFlatfields(String rn_manifest) {
     def plate_channel = []
     def plate_channel_global = []
 
-    // Skip header
+    // Look columns up by header name, validateManifestContent checks they exist but not their order
+    def header = csvData[0].split('\t', -1)*.trim()
+    def iPlate = header.indexOf("plate")
+    def iXml = header.indexOf("index_xml")
+    def iFf = header.indexOf("ff_channels")
+
     // Returns a list of tuples, one for each plate channel with (plate, channel, pe_index)
     csvData.drop(1).eachWithIndex{ line, i ->
-        def curLine = line.split('\t')
+        def curLine = line.split('\t', -1)*.trim()
 
-        if (curLine[2] != "none") {
-            def curChannels = curLine[2].split(',')
+        if (curLine[iFf] != "none") {
+            def curChannels = curLine[iFf].split(',')
             curChannels.each{ channel ->
-                plate_channel << tuple(curLine[0], channel.toInteger(), curLine[1])
+                plate_channel << tuple(curLine[iPlate], channel.toInteger(), curLine[iXml])
 
                 // Save the first line as the global channel
                 if (i == 0) {
-                    plate_channel_global << tuple(curLine[0], channel.toInteger(), curLine[1])
+                    plate_channel_global << tuple(curLine[iPlate], channel.toInteger(), curLine[iXml])
                 }
             }
         }

@@ -9,7 +9,9 @@ process finalize {
     // toString().toBoolean() since a CLI override arrives as the String "false", which
     // Groovy treats as truthy - a plain `enabled: params.x` would never disable this.
     publishDir "$params.rn_publish_dir/rr__processed_images", pattern: "unscaled/**", enabled: params.sc_publish_unscaled.toString().toBoolean()
-    publishDir "$params.rn_publish_dir/rr__processed_images", pattern: "{scaled/**,masks/**}"
+    // channel_indices.tsv is the record of the final channel numbering, so keep publishing it
+    // even when the unscaled images themselves are skipped
+    publishDir "$params.rn_publish_dir/rr__processed_images", pattern: params.sc_publish_unscaled.toString().toBoolean() ? "{scaled/**,masks/**}" : "{scaled/**,masks/**,unscaled/*/channel_indices.tsv}"
     scratch params.rn_scratch
 
     input:

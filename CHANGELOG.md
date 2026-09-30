@@ -4,8 +4,6 @@
 
 ## Major changes:
 
-SCALING ONLY WORKS WITH 2 CYCLES ATM
-
 ### General changes
 - Reworked the scaling workflow, which should now be broadly automated rather than relying on two pipeline runs
 - Added cross-batch scaling consensus (`sc_reference_scaling_index`). Given one or more previous batches' `scaling_index.tsv`, a new `consensus_scaling_factors` step pools them with the current batch's own index and recomputes the scaling factors over the combined plate set, so the output dynamic range is comparable between batches. The recompute reproduces exactly what a single run over all the pooled plates would have produced, rather than averaging the per-batch factors (which is not meaningful - each batch's `base_scale` carries its own plate-offset anchor). Outputs go to `rr__scaling/consensus` and supersede those in `rr__scaling`, and a `consensus_diagnostics.tsv` reports the per-plate values behind the pooled scale.
@@ -47,10 +45,10 @@ SCALING ONLY WORKS WITH 2 CYCLES ATM
 
 ## Minor changes:
 - Plates are now automatically renamed during staging to the plate name provided in the manifest, instead of the name from the PE index file
-- Updated flatfield fitting to drop the requirement for a basicpy install
+- basicpy is now an optional dependency, only needed for `ff_mode=BASICPY`
 - Fixed `-stub-run` to fire properly after recent updates
 - Added a script to perform a stub run, useful for testing that the wiring is working properly
-- Updated the cellcrops process to produce a single parquet file per field instead of one CSV per field
+- Updated the cellcrops process to produce a single parquet file per well instead of one CSV per field
 - Cellcrop indexing now aggregates into a single parquet file instead of a CSV
 - Added new configuration for the Sanger CUB cluster
 - Updated the GPU queue for the Sanger farm22 cluster
@@ -66,7 +64,7 @@ SCALING ONLY WORKS WITH 2 CYCLES ATM
 - Added `--workflow`
 - Added `--cpr_publish_features_per_well` (default `false`) to make staging of well level CellProfiler feature outputs (`rr__features/cellprofiler`) optional
 - Added `--sc_publish_unscaled` (default `true`) to make staging of the unscaled processed images (`rr__processed_images/unscaled`) optional
-- Added `--cpr_run_concat` (default `true`), `--cpr_merge_strategy`, `--cpr_parent_col` and `--cpr_child_pattern` to control the new per-plate CellProfiler aggregation step (`rr__features/cellprofiler_concat`)
+- Added `--cpr_run_concat` (default `true`), `--cpr_merge_strategy`, `--cpr_parent_col` and `--cpr_child_pattern` to control the new per-plate CellProfiler aggregation step (`rr__features/cellprofiler`)
 - Added `--sc_skip_debris_removal` (default `false`) to force sigmoid fitting to always use the bare (non-debris-removed) image feature; `calculate_scaling_factors` now automatically prefers an image's debris-removed (`_dbrm`) feature variant for sigmoid fitting whenever that image's own debris QC passes `sc_debris_min_ratio`/`sc_debris_max_pct`
 - Added  `sc_debris_max_pct`/`sc_debris_min_ratio` (Scaling section)
 - Added `--qc_n_sample_debris` (default `10`) - number of highest-debris example images shown per channel in Tab 7
@@ -77,7 +75,7 @@ SCALING ONLY WORKS WITH 2 CYCLES ATM
 - `sc_` prefix now used for scaling parameters
 - `bp_` prefix (basicpy) renamed to `ff_` (flatfield)
 - `tg_` prefix (tglow) renamed to `rn_` (run); applies to `tg_conda_env` and `tg_container`
-- Removed `cp_cell_power`, `cp_nucl_power`, `rn_dummy_mode`, `rn_threshold` and `cp_dont_postprocess` options
+- Removed `cp_cell_power`, `cp_nucl_power`, `rn_dummy_mode`, `rn_threshold` and `cp_dont_post_process` options
 - Removed `executor.poolSize` from the LSF definition
 - Removed `dc_channels` from the manifest
 

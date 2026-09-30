@@ -11,9 +11,9 @@ channel_indices.tsv/build_object_features_wide et al. below)
 object_features
     Cell-level measurements, one row per cell. Per channel:
     ch{N}__mean, ch{N}__median, ch{N}__min, ch{N}__max, ch{N}__q25, ch{N}__q75. Registration
-    correlation is reported once per cell (not per channel) as
-    ch{ref}_ch{qry}__registration_corr, ref/qry being the 0-indexed
-    --ref-nucl-channel/--qry-nucl-channel pair.
+    correlation is reported once per cell (not per channel) and per query
+    cycle as ch{ref}_ch{qry}__registration_corr, ref being the 0-indexed
+    --ref-nucl-channel and qry each entry of --qry-nucl-channel.
 
 image_features
     Image-level measurements, one row per field. Per channel, for the
@@ -23,7 +23,8 @@ image_features
     a "_dbrm" suffix (e.g. ch{N}__mean_dbrm), and the background-only variant
     of each gets a "background_" prefix (e.g. ch{N}__background_mean,
     ch{N}__background_mean_dbrm). Also n_cells_reg_corr_pass (per field, not
-    per channel).
+    per channel): cells whose registration correlation clears the threshold
+    for every query cycle.
 
     Debris statistics are merged directly into this file (one row per field,
     same key as everything else here) rather than written as a separate
@@ -265,13 +266,31 @@ def parse_intensity_mask(value):
     return intensity_mask
 
 
+def parse_channel_list(value):
+    """Parse a comma-separated channel list, e.g. "4,8" -> [4, 8]."""
+    try:
+        return [int(c) for c in value.split(",")]
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"Invalid channel list '{value}'. Expected comma-separated integers, e.g. '4,8'.")
+
+
+def registration_columns(ref_nucl_channel, qry_nucl_channels):
+    """One ch{ref}_ch{qry}__registration_corr column name per query cycle.
+
+    "registration_corr" (not "corr_registration") keeps the substring
+    calculate_scaling_factors.py's filter_registration_correlation/
+    sc_registration_pattern (shared with the QC report) match by default.
+    """
+    return [f"ch{ref_nucl_channel}_ch{qry}__registration_corr" for qry in qry_nucl_channels]
+
+
 # ============================================================
 # Cell-level measurement
 # ============================================================
 
 def measure_cell_features(
     image, cell_mask, nucl_mask, channel_list, intensity_mask,
-    ref_nucl_channel, qry_nucl_channel
+    ref_nucl_channel, qry_nucl_channels
 ):
     """
     Calculate cell-level measurements.
@@ -297,13 +316,15 @@ def measure_cell_features(
     ref_nucl_channel : int
         Reference nuclear channel for registration correlation.
 
-    qry_nucl_channel : int
-        Query nuclear channel for registration correlation.
+    qry_nucl_channels : list of int
+        Query nuclear channels for registration correlation, one per query
+        cycle - each is correlated against ref_nucl_channel.
 
     Returns
     -------
     pandas.DataFrame
-        One row per cell x channel.
+        One row per cell x channel, with one registration_columns() column
+        per query cycle (the same value stamped on each of a cell's rows).
     """
     image = prepare_image(image)
     cell_mask = prepare_mask(cell_mask, "cell_mask")
@@ -315,7 +336,7 @@ def measure_cell_features(
     if cell_mask.shape != nucl_mask.shape:
         raise ValueError(f"Cell mask shape {cell_mask.shape} does not match nucleus mask shape {nucl_mask.shape}")
 
-    if ref_nucl_channel >= image.shape[0] or qry_nucl_channel >= image.shape[0]:
+    if max([ref_nucl_channel] + list(qry_nucl_channels)) >= image.shape[0]:
         raise IndexError("Registration channels exceed image dimensions.")
 
     # Cell morphology
@@ -332,7 +353,7 @@ def measure_cell_features(
     rows = []
 
     ref_image = image[ref_nucl_channel]
-    qry_image = image[qry_nucl_channel]
+    reg_cols = registration_columns(ref_nucl_channel, qry_nucl_channels)
 
     for _, cell in morphology.iterrows():
 
@@ -346,18 +367,14 @@ def measure_cell_features(
         else:
             registration_region = cell_region
 
-        ref_values = ref_image[registration_region]
-        qry_values = qry_image[registration_region]
-
-        valid_registration = np.isfinite(ref_values) & np.isfinite(qry_values)
-
-        ref_values = ref_values[valid_registration]
-        qry_values = qry_values[valid_registration]
-
-        if len(ref_values) > 1:
-            corr_registration = np.corrcoef(ref_values, qry_values)[0, 1]
-        else:
-            corr_registration = np.nan
+        ref_region = ref_image[registration_region]
+        corr_registration = {}
+        for reg_col, qry_channel in zip(reg_cols, qry_nucl_channels):
+            qry_values = image[qry_channel][registration_region]
+            valid_registration = np.isfinite(ref_region) & np.isfinite(qry_values)
+            ref_values = ref_region[valid_registration]
+            qry_values = qry_values[valid_registration]
+            corr_registration[reg_col] = np.corrcoef(ref_values, qry_values)[0, 1] if len(ref_values) > 1 else np.nan
 
         for channel in channel_list:
 
@@ -396,7 +413,7 @@ def measure_cell_features(
                 "intensity_max": intensity_max,
                 "intensity_q25": intensity_q25,
                 "intensity_q75": intensity_q75,
-                "corr_registration": corr_registration
+                **corr_registration
             })
 
     morphology_columns = ["cell_label", "centroid_y", "centroid_x", "area", "n_nuclei"]
@@ -406,7 +423,7 @@ def measure_cell_features(
         LOGGER.warning("No cells found in cell mask, returning empty cell measurements")
 
         measurement_columns = ["channel", "intensity_mean", "intensity_median", "intensity_min",
-                               "intensity_max", "intensity_q25", "intensity_q75", "corr_registration"]
+                               "intensity_max", "intensity_q25", "intensity_q75"] + reg_cols
 
         return pd.DataFrame(columns=["cell_label"] + measurement_columns + morphology_columns[1:])
 
@@ -537,7 +554,7 @@ def calculate_image_registration_count(
     cell_measurements,
     image_col="plate_well_field",
     cell_col="cell_label",
-    registration_col="corr_registration",
+    registration_cols=("corr_registration",),
     registration_threshold=0.4
 ):
     """
@@ -555,8 +572,11 @@ def calculate_image_registration_count(
     cell_col : str
         Column identifying individual cells.
 
-    registration_col : str
-        Column containing registration correlation values.
+    registration_cols : list of str
+        Columns containing registration correlation values, one per query
+        cycle. A cell passes only if it clears the threshold in every one,
+        and a missing/NaN value counts as a failure - the same rule as
+        filter_registration_correlation.
 
     registration_threshold : float
         Minimum correlation required for a cell to pass.
@@ -568,14 +588,14 @@ def calculate_image_registration_count(
         the registration correlation threshold.
     """
 
-    required_columns = [image_col, cell_col, registration_col]
+    required_columns = [image_col, cell_col] + list(registration_cols)
     missing_columns = [column for column in required_columns if column not in cell_measurements.columns]
 
     if missing_columns:
         raise KeyError(f"Missing columns: {missing_columns}")
 
     measurements = cell_measurements.copy()
-    pass_mask = measurements[registration_col].notna() & (measurements[registration_col] > registration_threshold)
+    pass_mask = measurements[list(registration_cols)].ge(registration_threshold).all(axis=1)
     passing_cells = measurements.loc[pass_mask]
     registration_count = passing_cells.groupby(image_col)[cell_col].nunique().reset_index(name="n_cells_reg_corr_pass")
     
@@ -883,7 +903,7 @@ def _pivot_channel_stats(df, meta_cols, stat_cols):
     return wide.reset_index()
 
 
-def build_object_features_wide(cell_measurement, ref_nucl_channel, qry_nucl_channel):
+def build_object_features_wide(cell_measurement, ref_nucl_channel, qry_nucl_channels):
     """Pivot cell_measurement (one row per cell x channel) to one row per cell.
 
     intensity_mean/median/min/max/q25/q75 are renamed to bare mean/median/min/max/
@@ -892,19 +912,15 @@ def build_object_features_wide(cell_measurement, ref_nucl_channel, qry_nucl_chan
     introducing a distinct ch{N}__intensity_max form calculate_scaling_factors
     wouldn't resolve out of the box.
 
-    corr_registration is measured once per cell (from ref_nucl_channel vs
-    qry_nucl_channel - see measure_cell_features), but measure_cell_features
-    stamps that same value onto every one of a cell's per-channel rows so it
-    survives the melt into cell_measurement. Pivoting it as a per-channel stat
-    like the others would produce N identical ch{N}__registration_corr
-    columns (one per measured channel, all with the same value) instead of
-    the one genuine registration pair - so it's excluded from stat_cols and
-    deduplicated back down to one row per cell here instead, reported as a
-    single ch{ref}_ch{qry}__registration_corr column (matching
-    measure_intensity_features_dummy.py's ch1_ch2__registration_corr
-    convention). "registration_corr" (not "corr_registration") keeps the
-    substring calculate_scaling_factors.py's filter_registration_correlation/
-    sc_registration_pattern (shared with the QC report) match by default.
+    Registration correlation is measured once per cell per query cycle (from
+    ref_nucl_channel vs each of qry_nucl_channels - see measure_cell_features),
+    but measure_cell_features stamps those same values onto every one of a
+    cell's per-channel rows so they survive the melt into cell_measurement.
+    Pivoting them as per-channel stats like the others would produce N
+    identical copies per query cycle (one per measured channel) - so they're
+    excluded from stat_cols and deduplicated back down to one row per cell
+    here instead, as one ch{ref}_ch{qry}__registration_corr column per query
+    cycle (see registration_columns).
     """
     meta_cols = ["plate", "row", "col", "well", "field", "plate_well_field",
                  "cell_label", "centroid_x", "centroid_y", "area", "n_nuclei"]
@@ -921,12 +937,8 @@ def build_object_features_wide(cell_measurement, ref_nucl_channel, qry_nucl_chan
 
     wide = _pivot_channel_stats(df, meta_cols, stat_cols)
 
-    registration_col = f"ch{ref_nucl_channel}_ch{qry_nucl_channel}__registration_corr"
-    registration = (
-        df[meta_cols + ["corr_registration"]]
-        .drop_duplicates(subset=meta_cols)
-        .rename(columns={"corr_registration": registration_col})
-    )
+    reg_cols = registration_columns(ref_nucl_channel, qry_nucl_channels)
+    registration = df[meta_cols + reg_cols].drop_duplicates(subset=meta_cols)
 
     return wide.merge(registration, on=meta_cols, how="left")
 
@@ -996,7 +1008,7 @@ def measure_well(
     # Cell-level measurement
     intensity_mask,
     ref_nucl_channel,
-    qry_nucl_channel,
+    qry_nucl_channels,
     registration_threshold=0.4,
 
     # Field/channel selection
@@ -1101,11 +1113,17 @@ def measure_well(
     if ref_nucl_channel not in channel_list:
         raise IndexError(f"ref_nucl_channel {ref_nucl_channel} is not available. Available channels: {channel_list}")
 
-    if not isinstance(qry_nucl_channel, int):
-        raise TypeError("qry_nucl_channel must be an integer.")
+    if not qry_nucl_channels:
+        raise ValueError("qry_nucl_channels must name at least one channel.")
 
-    if qry_nucl_channel not in channel_list:
-        raise IndexError(f"qry_nucl_channel {qry_nucl_channel} is not available. Available channels: {channel_list}")
+    for qry_nucl_channel in qry_nucl_channels:
+        if not isinstance(qry_nucl_channel, int):
+            raise TypeError("qry_nucl_channels must be integers.")
+
+        if qry_nucl_channel not in channel_list:
+            raise IndexError(f"qry_nucl_channel {qry_nucl_channel} is not available. Available channels: {channel_list}")
+
+    reg_cols = registration_columns(ref_nucl_channel, qry_nucl_channels)
 
     # 6. Validate intensity_masks
     for ch in channel_list:
@@ -1146,7 +1164,7 @@ def measure_well(
             channel_list=channel_list,
             intensity_mask=intensity_mask,
             ref_nucl_channel=ref_nucl_channel,
-            qry_nucl_channel=qry_nucl_channel
+            qry_nucl_channels=qry_nucl_channels
         )
 
         df_cell_field["plate"] = plate
@@ -1158,11 +1176,11 @@ def measure_well(
         df_cell_field["plate_well_field"] = df_cell_field["plate"].astype(str) + "_" + df_cell_field["well"].astype(str) + "_" + df_cell_field["field"].astype(str)
 
         # Re-order so metadata cols come first
-        metadata_cols = ["plate", "row", "col", "well", "field","channel", "cell_label","corr_registration", 'centroid_x','centroid_y','area', 'n_nuclei']
+        metadata_cols = ["plate", "row", "col", "well", "field","channel", "cell_label"] + reg_cols + ['centroid_x','centroid_y','area', 'n_nuclei']
         df_cell_field = df_cell_field[metadata_cols + [c for c in df_cell_field.columns if c not in metadata_cols]]
 
         # 7.3 Calculate number of cells passing registration QC
-        registration_count = calculate_image_registration_count(df_cell_field, image_col="plate_well_field", cell_col="cell_label", registration_col="corr_registration", registration_threshold=registration_threshold)
+        registration_count = calculate_image_registration_count(df_cell_field, image_col="plate_well_field", cell_col="cell_label", registration_cols=reg_cols, registration_threshold=registration_threshold)
         all_cell_measurements.append(df_cell_field)
 
         # 7.4 Debris evaluation + image-level measurement
@@ -1270,7 +1288,7 @@ def measure_well(
     # ---------------------------------------------------------
     # 9. Pivot to the wide ch{N}__{stat} shape and save outputs
     # ---------------------------------------------------------
-    object_features = build_object_features_wide(cell_measurement, ref_nucl_channel, qry_nucl_channel)
+    object_features = build_object_features_wide(cell_measurement, ref_nucl_channel, qry_nucl_channels)
     image_features = build_image_features_wide(image_measurement)
 
     # Merged in rather than written as its own file - same one-row-per-field key
@@ -1312,7 +1330,7 @@ def main():
     # Cell-level measurement
     parser.add_argument("--intensity-mask", required=True, help="Channel measurement masks. Example: 0:cell,1:nucleus,2:cell")
     parser.add_argument("--ref-nucl-channel", type=int, required=True, help="Reference nuclear channel for registration.")
-    parser.add_argument("--qry-nucl-channel", type=int, required=True, help="Nuclear channel to compare against the reference.")
+    parser.add_argument("--qry-nucl-channel", type=parse_channel_list, required=True, help="Nuclear channel(s) to compare against the reference, comma-separated with one per query cycle, e.g. '4,8'.")
     parser.add_argument("--registration-threshold", type=float, default=0.4, help="Registration correlation threshold. Default: 0.4.")
 
     # Field/channel selection
@@ -1342,7 +1360,7 @@ def main():
         # Cell-level measurement
         intensity_mask = parse_intensity_mask(args.intensity_mask),
         ref_nucl_channel=args.ref_nucl_channel,
-        qry_nucl_channel=args.qry_nucl_channel,
+        qry_nucl_channels=args.qry_nucl_channel,
         registration_threshold=args.registration_threshold,
 
         # Field/channel selection

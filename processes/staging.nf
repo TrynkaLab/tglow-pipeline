@@ -91,8 +91,8 @@ process parse_fieldmatrix {
         cmd =
         """
         parse_fieldmatrix.py \
-        --input_file Index.json \
-        --output_path ./field_matrices
+        --file Index.json \
+        --output_prefix ./field_matrices
         """
         cmd    
     stub:

@@ -51,8 +51,8 @@ usage() {
     echo -e ""
     echo -e ""
     echo -e "Examples:"
-    echo -e "tglow-pipeline enrich -c conf.nf -l"
-    echo -e "tglow-pipeline enrich -c conf.nf -- --rn_manifest rn_manifest.tsv --rn_wells A1,B2,C3"
+    echo -e "tglow-pipeline run_pipeline -c conf.nf -l"
+    echo -e "tglow-pipeline run_pipeline -c conf.nf -- --rn_manifest rn_manifest.tsv --rn_wells A1,B2,C3"
     exit 1
 }
 

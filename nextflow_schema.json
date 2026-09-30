@@ -23,7 +23,7 @@
         },
         "rn_manifest": {
           "type": "string",
-          "description": "Core manifest set ff_channels to none to not run basicpy set cp_cell_channel to none to not run cellpose set cp_nucl_channel to none to run cellpose without a nucleus channel If a registration manifest is provided, only reference plates will be run through cellpose. dc_psfs is a comma-separated list of <0-indexed channel>=<path> pairs, e.g. 0=psf1.tif,3=psf4.tif <plate> <index_xml> <channels> <ff_channels> <cp_nucl_channel> <cp_cell_channel> <dc_psfs> <mask_channels>",
+          "description": "Core manifest set ff_channels to none to not run basicpy set cp_cell_channel to none to not run cellpose set cp_nucl_channel to none to run cellpose without a nucleus channel If a registration manifest is provided, only reference plates will be run through cellpose. dc_psfs is a comma-separated list of <0-indexed channel>=<path> pairs, e.g. 0=psf1.tif,3=psf4.tif <plate> <index_xml> <ff_channels> <cp_nucl_channel> <cp_cell_channel> <dc_psfs> <mask_channels>",
           "format": "file-path",
           "mimetype": "text/csv"
         },
@@ -388,7 +388,7 @@
         },
         "sc_autoscale": {
           "type": "boolean",
-          "description": "Automatically determine scaling factors based on all images in manifest (excluding blacklist) Overrides sc_manualscale Runs after dc_clip_max applied Waits till deconvolution queue empty No feature extraction jobs submitted until autoscale completes Interacts with sc_control_list so dynamic range is optimal after plate offset factors. If sc_control_list is provided, sc_autoscale is on by default."
+          "description": "Automatically determine scaling factors based on all images in manifest (excluding blacklist) Overrides sc_manualscale Runs after dc_clip_max applied Waits till deconvolution queue empty No feature extraction jobs submitted until autoscale completes Interacts with sc_control_list so dynamic range is optimal after plate offset factors. sc_control_list requires sc_autoscale=true; setting it without sc_autoscale is an error."
         },
         "sc_autoscale_q1": {
           "type": "string",
@@ -407,7 +407,7 @@
         },
         "sc_registration_thresh": {
           "type": "number",
-          "default": 0.6,
+          "default": 0.4,
           "description": "Minimum registration correlation an object's matching columns (see sc_registration_pattern) must all meet to be kept; objects below threshold on any matching column (or missing/NaN) are removed before scaling factors are computed. Also used by the QC report (Tab 2 qc'ed cell count/density plot, Tab 5 intensity stats) - shared rather than duplicated since both are the same registration-QC concept."
         },
         "sc_registration_pattern": {
@@ -424,6 +424,18 @@
           "type": "boolean",
           "default": false,
           "description": "Overrides the debris-removal feature selection (see sc_debris_max_pct/sc_debris_min_ratio): always use the bare (non-debris-removed) image feature for sigmoid fitting, even on images whose debris QC passes."
+        },
+        "sc_offset_mode": {
+          "type": "string",
+          "default": "well",
+          "enum": ["well", "cell"],
+          "description": "How each plate's control mean is estimated for the plate offset. 'well' (default) averages within each control well first, then across well means - the well is the experimental unit (sc_control_list defines controls per well), so cells within a well are pseudoreplicates rather than independent samples of the plate's brightness. Whenever wells genuinely differ (seeding density, edge effects, pipetting, position) this is the lower-variance estimator, and the advantage grows as cell counts become unequal, since a single dense well can otherwise dominate the plate mean and feed that bias straight into plate_offset. 'cell' pools every control cell on the plate, implicitly weighting by cell count - the original behaviour, kept for reproducing pre-existing scaling factors. The mode is recorded in scaling_index.tsv and consensus_scaling_factors refuses to pool indices whose modes disagree."
+        },
+        "sc_offset_min_cells_per_well": {
+          "type": "integer",
+          "default": 10,
+          "minimum": 0,
+          "description": "Control wells with fewer cells than this are dropped from the plate offset mean. Only applies to sc_offset_mode='well', where a well with a handful of cells would otherwise carry the same weight as one with thousands. Wells dropped this way are reported in scaling_warnings.tsv."
         },
         "sc_reference_scaling_index": {
           "type": "string",
@@ -528,7 +540,7 @@
       "properties": {
         "qc_run": {
           "type": "boolean",
-          "default": false,
+          "default": true,
           "description": "Run the QC report subworkflow. Requires rn_cache_images=true, since it reads the measure_intensity parquet output produced inside finalize_images. Tab 1 (general QC) is always shown; tabs 2, 5, 7 (registration, intensities, debris) appear whenever their source columns are present in the measurements; tabs 3, 4, 6 (flatfield, decon, scaling) only appear if the corresponding optional pipeline stage actually ran."
         },
         "qc_label": {

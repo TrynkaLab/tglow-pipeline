@@ -7,7 +7,6 @@ import string
 import argparse
 import json
 import numpy as np
-from basicpy import BaSiC
 from pathlib import Path
 from skimage import transform, io, exposure, color, util, filters, measure
 from matplotlib import pyplot as plt

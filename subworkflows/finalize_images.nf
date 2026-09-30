@@ -150,7 +150,7 @@ workflow finalize_images {
         // column instead, giving one representative file per group - .collect() waits
         // for every well to finish (same one-time-global-config cost calculate_scaling_factors'
         // own inputs already pay), but update_channel_map needs every group up front to
-        // validate they all resolve to the same --ref-nucl-channel/--qry-nucl-channel pair.
+        // validate they all resolve to the same --ref-nucl-channel/--qry-nucl-channel set.
         def seenRefPlates = [] as Set
         channel_indices_files = finalize_out.channel_indices
             .map { path -> tuple(file(path).readLines()[1].split('\t')[0], path) }

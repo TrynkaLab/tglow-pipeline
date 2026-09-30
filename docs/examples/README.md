@@ -71,7 +71,7 @@ accept. `update_channel_map` resolves all of them to an empty cell, so a blank
 a blank `sigmoid_from_channel` isn't looked up as a channel named `none`.
 
 `sigmoid_lower_feature`/`sigmoid_upper_feature` bracket the soft threshold:
-the sigmoid reaches `sc_sigmoid_tol` at the lower value and `1 - tol` at the
+the sigmoid reaches a fixed tolerance (`1e-3`) at the lower value and `1 - 1e-3` at the
 upper one, so pixels below the lower are left unscaled and pixels above the
 upper get the full scale factor. They want "top of the background" and "where
 signal starts" respectively - here `background_q75` (upper quartile of the

@@ -4,7 +4,6 @@ import os
 import tifffile
 import argparse
 import numpy as np
-from basicpy import BaSiC
 
 import logging
 from tglow.io.image_query import ImageQuery

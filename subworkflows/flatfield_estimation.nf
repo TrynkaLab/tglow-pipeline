@@ -56,7 +56,9 @@ workflow flatfield_estimation {
                 .map{row -> tuple(row[3] + ":" + row[1], row[3], row[0], [row[0]],row[1], row[2])} // key, cycle, plate, plate(s), channel, index xml
                 
             } else {
-                // TODO: this will likely crash
+                // No registration: every plate is cycle 0, so one global model per channel is fit
+                // across all plates. The global channels come from the first manifest row only, so
+                // another plate's ff_channels outside that set gets no flatfield.
                 flatfield_in_global = flatfield_in_global
                 .combine(plates)
                 .map{row -> tuple( "0:" + row[1], 0, row[0], row[3].split(" "), row[1], row[2])} // key, cycle, plates, channel, index_xml
