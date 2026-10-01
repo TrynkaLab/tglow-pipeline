@@ -70,6 +70,14 @@ def read_member(zf, name):
             return pd.DataFrame()
 
 
+def format_id(v):
+    """Format an id value without a trailing '.0' - child id columns become float
+    after the left merge in merge_child_object when some cells have no children."""
+    if isinstance(v, float) and v.is_integer():
+        return str(int(v))
+    return str(v)
+
+
 def add_global_ids(df, fileset_id):
     """Add <col>_Global columns for every ImageNumber/ObjectNumber/Object_Number/Parent
     column, mirroring add_global_ids() in tglow-r's io_cellprofiler.r."""
@@ -77,14 +85,14 @@ def add_global_ids(df, fileset_id):
 
     image_cols = [c for c in df.columns if "ImageNumber" in c]
     for col in image_cols:
-        df[f"{col}_Global"] = df[col].map(lambda v: f"{fileset_id}_I{v}" if pd.notna(v) else pd.NA)
+        df[f"{col}_Global"] = df[col].map(lambda v: f"{fileset_id}_I{format_id(v)}" if pd.notna(v) else pd.NA)
 
     if image_cols:
         img_values = df[image_cols[0]]
         object_cols = [c for c in df.columns if ("ObjectNumber" in c) or ("Object_Number" in c) or ("Parent" in c)]
         for col in object_cols:
             df[f"{col}_Global"] = [
-                f"{fileset_id}_I{img}_O{obj}" if pd.notna(img) and pd.notna(obj) else pd.NA
+                f"{fileset_id}_I{format_id(img)}_O{format_id(obj)}" if pd.notna(img) and pd.notna(obj) else pd.NA
                 for img, obj in zip(img_values, df[col])
             ]
 
