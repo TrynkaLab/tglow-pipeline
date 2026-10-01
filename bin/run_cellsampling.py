@@ -85,7 +85,7 @@ class CellSampler:
         count = 0
         
         log.info(f"Creating crops over {np.max(cell_mask)} objects")
-        for idx in list(range(1, np.max(cell_mask))):  # Skip background (assumed 0)
+        for idx in list(range(1, np.max(cell_mask) + 1)):  # Skip background (assumed 0)
 
             # Compute bounding box dimensions (zyx)
             msk_region = np.array(np.where(cell_mask == idx))
@@ -95,7 +95,6 @@ class CellSampler:
                 log.warning(f"Masked region is array of size 0, for {idx}. Skipping idx")
                 continue
             
-            depth = msk_region[1].max() - msk_region[1].min()
             width = msk_region[2].max() - msk_region[2].min()
             height = msk_region[3].max() - msk_region[3].min()
             
@@ -105,19 +104,19 @@ class CellSampler:
                 continue
             
             centroid = center_of_mass(cell_mask == idx)
-            centroid = [i.round().astype(np.uint32) for i in centroid]
-            diameter = max(width, height, depth)
+            # Signed ints, so the border check below can go negative
+            centroid = [int(round(i)) for i in centroid]
+            # Half-size: largest distance from the centre of mass to any mask pixel in y or x
+            half = int(max(np.abs(msk_region[2] - centroid[2]).max(), np.abs(msk_region[3] - centroid[3]).max()))
+            diameter = 2 * half + 1
 
-            # Skip cells too close to the border in yx
-            if ((centroid[2] - (diameter // 2)) < 0) or ((centroid[2] + (diameter // 2)) > self.image_size[2]) or \
-            ((centroid[3] - (diameter // 2)) < 0) or ((centroid[3] + (diameter // 2)) > self.image_size[3]):
+            # Square crop centred on the centre of mass, fully containing the cell
+            y0, y1 = centroid[2] - half, centroid[2] + half + 1
+            x0, x1 = centroid[3] - half, centroid[3] + half + 1
+
+            # Skip cells whose crop would leave the image in yx
+            if y0 < 0 or x0 < 0 or y1 > self.image_size[2] or x1 > self.image_size[3]:
                 continue
-        
-            # Crop cell image and masks
-            y0 = int(centroid[2] - (diameter // 2))
-            y1 = int(centroid[2] + (diameter // 2))
-            x0 = int(centroid[3] - (diameter // 2))
-            x1 = int(centroid[3] + (diameter // 2))
 
             # Subset czyx
             cell_img = img[:,:,y0:y1, x0:x1]
@@ -140,24 +139,20 @@ class CellSampler:
                 nucl_mask_bin = ((nuclei_mask[:,:,y0:y1, x0:x1]) == idx).astype(np.uint8)
 
             if self.ref_nucl_channel is not None:
+                # Boolean mask of the region to correlate in (zyx). Must be bool, uint8 would act as integer indices
                 if self.nuclear_registration:
                     # Compute correlation between two channels in the nucleus region
-                    for qry_channel in self.qry_nucl_channels:
-                        try:
-                            corr = np.corrcoef(cell_img[self.ref_nucl_channel, nucl_mask_bin[0] == cell_mask_bin[0]], cell_img[qry_channel, nucl_mask_bin[0] == cell_mask_bin[0]])[1, 0]
-                        except Exception:
-                            corr = np.nan
-                            
-                        df_row[f"corr_{self.ref_nucl_channel}_{qry_channel}"] = corr
+                    region = nucl_mask_bin[0].astype(bool)
                 else:
                     # If there is no nucleus, calculate it in the cell region
-                    for qry_channel in self.qry_nucl_channels:
-                        try:
-                            corr = np.corrcoef(cell_img[self.ref_nucl_channel,cell_mask_bin[0]], cell_img[qry_channel, cell_mask_bin[0]])[1, 0]
-                        except Exception:
-                            corr = np.nan         
-                        
-                        df_row[f"corr_{self.ref_nucl_channel}_{qry_channel}"] = corr
+                    region = cell_mask_bin[0].astype(bool)
+                    
+                for qry_channel in self.qry_nucl_channels:
+                    try:
+                        corr = np.corrcoef(cell_img[self.ref_nucl_channel, region], cell_img[qry_channel, region])[1, 0]
+                    except Exception:
+                        corr = np.nan
+                    df_row[f"corr_{self.ref_nucl_channel}_{qry_channel}"] = corr
                         
                     
             #-------------------------------------------------------------

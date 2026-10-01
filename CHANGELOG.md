@@ -43,6 +43,9 @@
 
 ## Bugfixes
 - Fixed index_images & index_cellcrops re-triggering unnecessarily due to `.last()`; now uses a fingerprint-based approach that checks modification times without needing to stage every input file
+- Fixed the per-cell channel correlations (`corr_<ref>_<qry>`) in cellcrops. With a nuclear mask, the region was selected with `nucl_mask == cell_mask`, which also included every pixel in the crop outside the cell (where both masks are 0), inflating the correlation; it now uses only the nucleus pixels, matching CellProfiler's per-object Pearson. Without a nuclear mask, the uint8 cell mask was used as integer indices rather than a boolean mask, so the correlation was always NaN; it is now computed over the cell region
+- Fixed cellcrops skipping the highest-numbered cell in every field (and fields containing a single cell) due to an off-by-one in the label loop
+- Fixed cellcrops truncating irregular cells. The square crop was centred on the centre of mass but sized from the bounding box, so for asymmetric cells (e.g. with a long protrusion) part of the cell fell outside the crop, and every crop lost 1-2 edge pixels. The crop is still centred on the centre of mass, but its half-size is now the furthest any cell pixel lies from it in y or x, so the whole cell is always contained. Crops are larger for irregular cells, slightly more cells near the field border are skipped, and `diameter` now reports the (odd) crop side length
 
 
 ## Minor changes:
