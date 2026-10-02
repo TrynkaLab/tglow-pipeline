@@ -227,7 +227,8 @@ process cellcrops {
     conda params.rn_conda_env
     container params.rn_container
 
-    publishDir "$params.rn_publish_dir/rr__cellcrops"
+    // Skip publishing the .parquet files, since they are only used internally to build the index
+    publishDir "$params.rn_publish_dir/rr__cellcrops", saveAs: { filename -> filename.endsWith('.parquet') ? null : filename}
     scratch params.rn_scratch
 
     input:
@@ -237,7 +238,8 @@ process cellcrops {
         tuple val(well), path("${well.relpath}/*.parquet"), emit: index
     script:
 
-    cmd = """
+    cmd = 
+    """
     mkdir -p input/${well.relpath}
     ln -s \$(pwd)/input_images/* input/${well.relpath}
 
@@ -288,7 +290,7 @@ import pandas as pd
 
 paths = sorted(glob.glob("input_cellcrops/**/*.parquet", recursive=True))
 df = pd.concat((pd.read_parquet(p) for p in paths), ignore_index=True) if paths else pd.DataFrame()
-df.to_parquet("cellcrop_index.parquet")
+df.to_parquet("cellcrop_index.parquet", compression='zstd')
 PYEOF
     """
     stub:

@@ -277,6 +277,6 @@ if __name__ == "__main__":
             well_df = pd.concat(well_dfs, ignore_index=True)
         else:
             well_df = pd.DataFrame()
-        well_df.to_parquet(os.path.join(well_dir, f'{iq.get_well_id()}.parquet'))
+        well_df.to_parquet(os.path.join(well_dir, f'{iq.get_well_id()}.parquet'), compression='zstd')
 
     print('Completed without errors', flush=True)
