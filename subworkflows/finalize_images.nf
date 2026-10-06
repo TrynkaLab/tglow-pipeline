@@ -318,21 +318,17 @@ workflow finalize_images {
                 // If we are registering cycles, we need to update the manifest to reflect the new channel indices
                 // This is used to calculate the cycle correlations
                 // Construct the channel to update the indices of <plate>:<old_channel> <registered_channel>
-                // Used .unique() before, but replaced with custom logic so it doesn't need to wait for the channel to complete
-                def seen = []
+                // Custom streaming dedup instead of .unique() so it doesn't need to wait for the channel to complete.
+                // channel_indices emits one file per WELL (each in its own work dir), so dedup must be on the
+                // parsed rows, not the file paths - deduping paths kept every well's copy, which made the
+                // groupTuple below emit one RegistrationRecord per well and cellcrops run wells x wells times.
+                def seen = [] as Set
                 channel_map = finalize_out.channel_indices
-                .map { item ->
-                    if( !seen.contains(item) ) {
-                        seen << item
-                        return item
-                    }
-                    return null
-                }
-                .filter { it != null }
                 .flatMap{ manifest_path -> file(manifest_path)
                 .splitCsv(header:["ref_plate", "plate", "cycle", "channel", "name", "orig_channel", "orig_name"], sep:"\t")
                 }
                 .map{ row -> tuple(row.plate + ":" + row.orig_channel, row.channel) }
+                .filter { row -> seen.add(row) }
 
                 // Create a new registration channel where the channel has been updated to the post-registration channel index
                 manifest_registration_updated = manifest_registration
