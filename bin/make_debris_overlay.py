@@ -25,10 +25,10 @@ same "encode identifying metadata in the filename" convention
 make_decon_before_after.py/tab_decon.BEFORE_AFTER_RE already use.
 
 Debris mask is recomputed with calculate_debris_mask (imported directly from
-measure_intensity_features_with_debris.py) using the same fixed defaults
-measure_intensity itself uses (Otsu_log / cellmask_expansion=0 / value_norm=256
-- these aren't exposed as pipeline params, so there's only ever one value in
-practice), so the overlay matches what was actually measured.
+measure_intensity_features_with_debris.py) using the same debris_method/
+cellmask_expansion measure_intensity used (both passed in from the
+sc_debris_method/sc_cellmask_expansion pipeline params; value_norm stays at its
+fixed default of 256), so the overlay matches what was actually measured.
 """
 
 import argparse

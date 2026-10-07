@@ -767,6 +767,22 @@
 <td></td>
 </tr>
 <tr>
+<td><code>sc_debris_method</code></td>
+<td>Thresholding method measure_intensity uses to call debris (pixels above the threshold outside the cell mask). One of 'MCE', 'Otsu', 'Otsu_log' or 'Qxx' (a percentile, e.g. 'Q99'). Also used by the QC report's debris overlays (Tab 7) so they match what was measured.</td>
+<td><code>string</code></td>
+<td>Otsu_log</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>sc_cellmask_expansion</code></td>
+<td>Pixels to expand the cell mask by before calling debris in measure_intensity, so signal right at the cell edge isn't counted as debris. Also used by the QC report's debris overlays (Tab 7).</td>
+<td><code>integer</code></td>
+<td>0</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
 <td><code>sc_scale_in_finalize</code></td>
 <td>When scaling is enabled (sc_autoscale or sc_manualscale), controls whether finalize applies it directly (writing straight to processed_images/scaled) or defers to a separate rescale pass that reads processed_images/unscaled. false (default): finalize writes processed_images/unscaled and can run without waiting on scaling factors; rescale then produces processed_images/scaled from that. Keeps an unscaled artifact around and maximizes parallelism. true: finalize waits on scaling factors and writes processed_images/scaled directly, skipping the extra read/write pass; requires sc_manualscale and cannot be combined with sc_autoscale. No effect if scaling is disabled.</td>
 <td><code>boolean</code></td>

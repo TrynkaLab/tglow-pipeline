@@ -179,6 +179,8 @@ process qc_debris_samples {
         --sample_class ${sample_class} \
         --debris_percentage ${debris_percentage} \
         --threshold_ratio ${threshold_ratio} \
+        --debris-method ${params.sc_debris_method} \
+        --cellmask-expansion ${params.sc_cellmask_expansion} \
         --output ./debris_samples
         """
     stub:

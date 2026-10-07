@@ -33,6 +33,8 @@ process measure_intensity {
         --well ${well.well} \
         --output-dir ./ \
         --intensity-mask "\$(cat $intensity_mask)" \
+        --debris-method ${params.sc_debris_method} \
+        --cellmask-expansion ${params.sc_cellmask_expansion} \
         \$(cat $extra_args) \
         --output-format parquet
         """

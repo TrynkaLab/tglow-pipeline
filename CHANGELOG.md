@@ -72,6 +72,7 @@
 - Added `--cpr_run_concat` (default `true`), `--cpr_merge_strategy`, `--cpr_parent_col` and `--cpr_child_pattern` to control the new per-plate CellProfiler aggregation step (`rr__features/cellprofiler`)
 - Added `--sc_skip_debris_removal` (default `false`) to force sigmoid fitting to always use the bare (non-debris-removed) image feature; `calculate_scaling_factors` now automatically prefers an image's debris-removed (`_dbrm`) feature variant for sigmoid fitting whenever that image's own debris QC passes `sc_debris_min_ratio`/`sc_debris_max_pct`
 - Added  `sc_debris_max_pct`/`sc_debris_min_ratio` (Scaling section)
+- Added `sc_debris_method` (default `Otsu_log`) and `sc_cellmask_expansion` (default `0`) to set the debris thresholding method and cell mask expansion used by `measure_intensity` and the QC debris overlays
 - Added `--qc_n_sample_debris` (default `10`) - number of highest-debris example images shown per channel in Tab 7
 - Added `--qc_label` (default `normal`) - resource label for the QC report's own processes, replacing a hardcoded `tiny` label that was undersized once real images/masks are loaded (debris sample selection/rendering, report assembly)
 - Added `--qc_decon_crop_pct` (default `25`) - center-crops Tab 4's before/after decon images to this % of the original width/height, since decon's effect is often too subtle to see in a full, shrunk-to-thumbnail field
