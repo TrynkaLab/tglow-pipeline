@@ -80,6 +80,7 @@ process estimate_flatfield {
         
         if (params.ff_threshold) {
             cmd += " --threshold"
+            cmd += " --threshold_mode $params.ff_threshold_mode"
         }
         
         if (params.ff_autosegment) {

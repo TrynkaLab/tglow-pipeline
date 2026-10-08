@@ -158,6 +158,48 @@ def flatten_planes(imgs):
             out.append(img)
     return out
 
+# Otsu on log intensities after flooring low values, from measure_intensity_features_with_debris.py
+def calculate_log_otsu(pixels, value_norm=256):
+    """
+    Calculate Otsu threshold after applying a minimum intensity floor
+    and logarithmic transformation.
+
+    Parameters
+    ----------
+    pixels : np.ndarray
+        Image pixel intensities.
+    value_norm : float
+        Divisor used to define the minimum intensity floor.
+
+    Returns
+    -------
+    otsu_threshold : float
+        Otsu threshold converted back to the original intensity scale.
+    """
+    pixels = np.asarray(pixels, dtype=float)
+
+    # Remove invalid pixels
+    pixels = pixels[np.isfinite(pixels) & (pixels != 0)]
+
+    # Replace low values with noise_min
+    orig_min = np.min(pixels)
+    orig_max = np.max(pixels)
+
+    noise_min = orig_min + (orig_max - orig_min) / value_norm + np.finfo(pixels.dtype).eps
+
+    # Cap the minimum value and take the log
+    data_log = pixels.copy()
+    data_log[data_log < noise_min] = noise_min
+    data_log = np.log(data_log)
+
+    # Calculate Otsu on log-transformed data
+    otsu_log = threshold_otsu(data_log, nbins=5000)
+
+    # Convert threshold back to original intensity scale
+    otsu_threshold = np.exp(otsu_log)
+
+    return otsu_threshold
+
 # Logging
 logging.basicConfig(format='%(asctime)s %(message)s')
 log = logging.getLogger(__name__)
@@ -165,7 +207,7 @@ log.setLevel(logging.INFO)
 
 class FlatFieldTrainer():
     
-    def __init__(self, path, output_dir, output_prefix,  channel,  nimg, merge_n, tune, fit_darkfield, all_planes=False, max_project=False, plates=None, fields=None, planes=None, threshold=False, autosegment=False, plot=False, blacklist=None, pseudoreplicates=None, pseudoreplicates_test=None, nimg_validate=0, bins=20):
+    def __init__(self, path, output_dir, output_prefix,  channel,  nimg, merge_n, tune, fit_darkfield, all_planes=False, max_project=False, plates=None, fields=None, planes=None, threshold=False, threshold_mode="otsu_log", autosegment=False, plot=False, blacklist=None, pseudoreplicates=None, pseudoreplicates_test=None, nimg_validate=0, bins=20):
         
         # Class to read images
         self.provider = CompoundImageProvider(path, nimg,  channel, blacklist, plates, fields, planes, pseudoreplicates, merge_n, max_project, all_planes)
@@ -184,6 +226,7 @@ class FlatFieldTrainer():
         self.output_prefix=output_prefix
     
         self.threshold=threshold
+        self.threshold_mode=threshold_mode
         self.autosegment=autosegment
         self.plot=plot
         self.bins=bins
@@ -445,13 +488,16 @@ class FlatFieldTrainer():
                 # Remove saturated pixels
                 thresh_img[thresh_img == np.iinfo(thresh_img.dtype).max] = 0
                 
-                # Multiotsu threshold, convert to float to allow proper histogramming
-                # Otherwise it attempts to fit on a 65k intensity histogram
-                thresh_img = thresh_img.astype(np.float32)
-                thresh = threshold_multiotsu(thresh_img, classes=2, nbins=5000)[0]
+                if self.threshold_mode == "otsu_log":
+                    thresh = calculate_log_otsu(thresh_img)
+                else:
+                    # 2 class otsu (via multiotsu), convert to float to allow proper histogramming
+                    # Otherwise it attempts to fit on a 65k intensity histogram
+                    thresh_img = thresh_img.astype(np.float32)
+                    thresh = threshold_multiotsu(thresh_img, classes=2, nbins=5000)[0]
 
-                # Scale down the threshold by 4x to make it more lenient
-                thresh = thresh/4
+                    # Scale down the threshold by 4x to make it more lenient
+                    thresh = thresh/4
 
                 training_imgs[i][training_imgs[i] < thresh] = 0
                 i+=1
@@ -747,6 +793,7 @@ if __name__ == "__main__":
     parser.add_argument('--all_planes', help="Instead of randomly picking one plane for a stack, use them all", action='store_true', default=False)
     parser.add_argument('--max_project', help="Calculate flatfields on max projections. Automatically activates --all_planes", action='store_true', default=False)
     parser.add_argument('--threshold', help="For POLY, use multi-otsu to only fit the polynomial on foreground pixels. For BP Use Otsu threshold to set fitting_weight from basicpy to 1 for foreground and 0 for background. This conceptually the inverse of the autosegmentation", action='store_true', default=False)
+    parser.add_argument('--threshold_mode', help="[POLY and validation] Threshold used with --threshold. otsu: 2 class otsu divided by 4, more lenient for sparse foreground but can let background through for dim signal. otsu_log: otsu on log intensities after flooring low values, as in measure_intensity_features_with_debris.py", choices=["otsu", "otsu_log"], default="otsu_log")
     parser.add_argument('--autosegment', help="[BP only] Enable basicpy autosegment option", action='store_true', default=False)
     parser.add_argument('--plot', help="Plot basicpy results", action='store_true', default=False)
     parser.add_argument('--mode', help='The mode to run in BASICPY | POLY | PE', choices=["BASICPY", "POLY", "PE"], default="BASICPY")
@@ -800,6 +847,7 @@ if __name__ == "__main__":
     print("darkfield:\t" + str(args.fit_darkfield))
     print("max project:\t" + str(args.max_project))
     print("threshold:\t" + str(args.threshold))
+    print("threshold mode:\t" + str(args.threshold_mode))
     print("autosegment:\t" + str(args.autosegment))
     print("plot:\t" + str(args.plot))
     print("blacklist:\t" + str(args.blacklist))
@@ -825,6 +873,7 @@ if __name__ == "__main__":
                             plates=plates,
                             fields=args.fields,
                             threshold=args.threshold,
+                            threshold_mode=args.threshold_mode,
                             autosegment=args.autosegment,
                             plot=args.plot,
                             blacklist=args.blacklist,

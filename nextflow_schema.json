@@ -156,7 +156,13 @@
         },
         "ff_threshold": {
           "type": "boolean",
-          "description": "Should images be multi-otsu thresholded prior to fitting. Two top tiers treated as foreground. Helpful in sparse images but can throw off valuation if strong flatfield not handled well or outliers exist. In BASICPY mode mask is supplied as fitting_weights to fit only actual signal avoiding background fitting. In POLY the polynomial is fit on foreground pixels only."
+          "description": "Should images be thresholded prior to fitting, so only foreground pixels are used (see ff_threshold_mode). Helpful in sparse images but can throw off valuation if strong flatfield not handled well or outliers exist. In BASICPY mode a plain Otsu mask is supplied as fitting_weights to fit only actual signal avoiding background fitting. In POLY the polynomial is fit on foreground pixels only."
+        },
+        "ff_threshold_mode": {
+          "type": "string",
+          "default": "otsu_log",
+          "enum": ["otsu_log", "otsu"],
+          "description": "Threshold used with ff_threshold for POLY fitting and the validation images. 'otsu_log': Otsu on log intensities after flooring low values (same as sc_debris_method Otsu_log). 'otsu': 2 class Otsu divided by 4, more lenient but lets background through when the signal is dim."
         },
         "ff_degree": {
           "type": "integer",

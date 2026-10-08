@@ -304,6 +304,10 @@ def checkParamsFlatfield(params) {
         if (!(params.ff_mode in valid_modes)) {
             error("ff_mode must be one of ${valid_modes} but got: ${params.ff_mode}")
         }
+        def valid_threshold_modes = ["otsu_log", "otsu"]
+        if (!(params.ff_threshold_mode in valid_threshold_modes)) {
+            error("ff_threshold_mode must be one of ${valid_threshold_modes} but got: ${params.ff_threshold_mode}")
+        }
     }
 }
 
