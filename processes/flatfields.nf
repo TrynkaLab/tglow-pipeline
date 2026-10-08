@@ -26,7 +26,6 @@ process estimate_flatfield {
         --nimg $params.ff_nimg \
         --plot \
         --pe_index '$pe_index' \
-        --onemodel \
         --channel $img_channel\
         """
         
@@ -82,6 +81,11 @@ process estimate_flatfield {
             cmd += " --threshold"
             cmd += " --threshold_mode $params.ff_threshold_mode"
         }
+
+        cmd += " --bin_stat $params.ff_bin_stat"
+        cmd += " --bin_size $params.ff_bin_size"
+        cmd += " --bin_trim $params.ff_bin_trim"
+        cmd += " --bin_min_pixels $params.ff_bin_min_pixels"
         
         if (params.ff_autosegment) {
             cmd += " --autosegment"

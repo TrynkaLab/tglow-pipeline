@@ -33,6 +33,7 @@
 ### Input & parameter changes
 - Added `ff_seed` to seed the random image sampling in flatfield estimation, so flatfields are reproducible between runs. Defaults to 42, set to null for the previous unseeded behaviour
 - Added `ff_threshold_mode` to set the threshold used with `ff_threshold` for POLY flatfield fitting and validation. Defaults to `otsu_log` (Otsu on log intensities, same as `sc_debris_method` `Otsu_log`), which replaces the previous 2 class Otsu divided by 4. The old threshold let most background through when the signal is dim; set `ff_threshold_mode="otsu"` for the previous behaviour
+- POLY flatfields are now fit on one value per spatial bin (`ff_bin_stat`, default `mean`), pooling the foreground pixels of all training images per `ff_bin_size` bin, instead of on the 4x4 block means of every image. Every region gets equal weight, which gave a closer fit to the true flatfield in testing and uses far less memory. `median` and `trimmed` (`ff_bin_trim`) ignore bright debris, `ff_bin_min_pixels` drops sparse bins, and a `binned_fit.png` diagnostic is written with `--plot`. Set `ff_bin_stat="none"` for the previous behaviour
 - Dropped `-entry` (no longer supported by NF > 26.04), added `--workflow` to control which workflow gets executed
 - Changed how PSFs are specified in the manifest, now in `<channel>=<path>` format; dropped `dc_channels` as it is no longer needed
 - Dropped `channels` column in manifest, it wasn't used

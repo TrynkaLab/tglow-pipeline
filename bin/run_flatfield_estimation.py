@@ -8,6 +8,7 @@ import numpy as np
 import logging
 import copy
 import gc
+import warnings
 from types import SimpleNamespace
 from tqdm import tqdm
 from matplotlib import pyplot as plt
@@ -200,6 +201,78 @@ def calculate_log_otsu(pixels, value_norm=256):
 
     return otsu_threshold
 
+# Summarise thresholded images into one value per bin_size x bin_size spatial bin, pooling the foreground
+# (non-zero) pixels of all images. Works strip by strip so only one row of bins is in memory at a time
+def bin_statistic(imgs, bin_size, stat="median", trim=0.1, min_pixels=50):
+
+    H, W = imgs[0].shape
+    if H % bin_size != 0 or W % bin_size != 0:
+        valid = [b for b in range(2, min(H, W) + 1) if H % b == 0 and W % b == 0 and b <= 100]
+        raise ValueError(f"--bin_size {bin_size} does not evenly divide image shape {(H, W)}. Valid options up to 100: {valid}")
+
+    nby, nbx = H // bin_size, W // bin_size
+    values = np.full((nby, nbx), np.nan, dtype=np.float32)
+    counts = np.zeros((nby, nbx), dtype=np.int64)
+
+    for by in range(nby):
+        rows = slice(by * bin_size, (by + 1) * bin_size)
+
+        # (N, bin_size, W) -> (nbx, N * bin_size * bin_size), one row of pixels per bin
+        strip = np.stack([img[rows] for img in imgs]).astype(np.float32)
+        strip = strip.reshape(len(imgs), bin_size, nbx, bin_size).transpose(2, 0, 1, 3).reshape(nbx, -1)
+        strip[strip == 0] = np.nan
+        counts[by] = np.sum(~np.isnan(strip), axis=1)
+
+        # Empty bins give all-NaN rows, these are dropped below so silence the warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", category=RuntimeWarning)
+            if stat == "mean":
+                values[by] = np.nanmean(strip, axis=1)
+            elif stat == "median":
+                values[by] = np.nanmedian(strip, axis=1)
+            elif stat == "trimmed":
+                for bx in range(nbx):
+                    cur = np.sort(strip[bx][~np.isnan(strip[bx])])
+                    k = int(len(cur) * trim)
+                    cur = cur[k:len(cur) - k]
+                    if len(cur) > 0:
+                        values[by, bx] = np.mean(cur)
+            else:
+                raise ValueError(f"Unknown bin statistic {stat}")
+
+    values[counts < min_pixels] = np.nan
+    ndropped = np.sum(np.isnan(values))
+    log.info(f"Binned {len(imgs)} images into {nby}x{nbx} bins of {bin_size}px using the {stat}, dropped {ndropped} bins with < {min_pixels} foreground pixels")
+    if ndropped > 0.25 * values.size:
+        log.warning(f"{ndropped} of {values.size} bins dropped, consider more images, a larger --bin_size or a lower --bin_min_pixels")
+
+    return values
+
+# Plot the binned statistic, the polynomial evaluated at the bin centres and their relative residual
+def plot_binned_fit(bin_values, fit_at_bins, filename):
+
+    cmap = plt.get_cmap('viridis').copy()
+    cmap.set_bad('darkgrey')
+    cmap_res = plt.get_cmap('RdBu_r').copy()
+    cmap_res.set_bad('darkgrey')
+
+    residual = bin_values / fit_at_bins - 1
+    lim = np.nanmax(np.abs(residual))
+
+    fig, axes = plt.subplots(1, 3, figsize=(12, 3.5))
+    im = axes[0].imshow(bin_values, cmap=cmap)
+    fig.colorbar(im, ax=axes[0])
+    axes[0].set_title("Bin statistic")
+    im = axes[1].imshow(fit_at_bins, cmap=cmap, vmin=np.nanmin(bin_values), vmax=np.nanmax(bin_values))
+    fig.colorbar(im, ax=axes[1])
+    axes[1].set_title("Polynomial fit")
+    im = axes[2].imshow(residual, cmap=cmap_res, vmin=-lim, vmax=lim)
+    fig.colorbar(im, ax=axes[2])
+    axes[2].set_title("bin / fit - 1")
+    fig.tight_layout()
+    fig.savefig(filename, dpi=300)
+    plt.close(fig)
+
 # Logging
 logging.basicConfig(format='%(asctime)s %(message)s')
 log = logging.getLogger(__name__)
@@ -207,7 +280,7 @@ log.setLevel(logging.INFO)
 
 class FlatFieldTrainer():
     
-    def __init__(self, path, output_dir, output_prefix,  channel,  nimg, merge_n, tune, fit_darkfield, all_planes=False, max_project=False, plates=None, fields=None, planes=None, threshold=False, threshold_mode="otsu_log", autosegment=False, plot=False, blacklist=None, pseudoreplicates=None, pseudoreplicates_test=None, nimg_validate=0, bins=20):
+    def __init__(self, path, output_dir, output_prefix,  channel,  nimg, merge_n, tune, fit_darkfield, all_planes=False, max_project=False, plates=None, fields=None, planes=None, threshold=False, threshold_mode="otsu_log", autosegment=False, plot=False, blacklist=None, pseudoreplicates=None, pseudoreplicates_test=None, nimg_validate=0, bins=20, bin_stat="mean", bin_size=20, bin_trim=0.1, bin_min_pixels=50):
         
         # Class to read images
         self.provider = CompoundImageProvider(path, nimg,  channel, blacklist, plates, fields, planes, pseudoreplicates, merge_n, max_project, all_planes)
@@ -230,6 +303,12 @@ class FlatFieldTrainer():
         self.autosegment=autosegment
         self.plot=plot
         self.bins=bins
+
+        # Binned POLY fitting, none keeps the block mean fit
+        self.bin_stat=bin_stat
+        self.bin_size=bin_size
+        self.bin_trim=bin_trim
+        self.bin_min_pixels=bin_min_pixels
         
         # Output
         self.out = f"{self.output_dir}/{self.output_prefix}_ch{str(self.channel)}"
@@ -324,104 +403,14 @@ class FlatFieldTrainer():
             self.evaluate_flatfield(basic.flatfield, basic.darkfield, self.bins)
 
 
-    def train_polynomial(self, use_ridge, degree=3, one_model=False, log_trans=False):
-    
+    def train_polynomial(self, use_ridge, degree=3, log_trans=False):
+
         training_imgs = self.fetch_images(self.provider)
 
-        # TODO: downscale_local_mean zero pads edge blocks when the image is not divisible by downscale, biasing edges low.
-        # Could use block_reduce(img.astype(np.float32), (downscale, downscale), func=np.nanmean, cval=np.nan) to average over real pixels only
-        downscale=4
-
-        if one_model:
-            tmp = downscale_local_mean(training_imgs[0], (downscale, downscale))
-            Y, X = np.mgrid[:tmp.shape[0], :tmp.shape[1]]
-            y_flat = Y.flatten()
-            x_flat = X.flatten()
-                
-            # Size from what was actually loaded, the provider can return more or fewer than nimg
-            nimg = len(training_imgs)
-            arr_size=tmp.shape[0] * tmp.shape[1]
-                
-            log.debug(f"Creating new flat array of size: {arr_size*nimg} of approx {(arr_size*nimg*2)/ float(1024*1024)} mb")
-            x = np.empty(tmp.shape[0] * tmp.shape[1] * nimg, dtype=np.uint16)
-            y = np.empty(tmp.shape[0] * tmp.shape[1] * nimg, dtype=np.uint16)
-            z = np.empty(tmp.shape[0] * tmp.shape[1] * nimg, dtype=np.uint16)
-            
-            start = 0
-            i =0
-            for img in training_imgs:
-                if downscale > 1:
-                    log.debug(f"Downscaling images by {downscale}x")
-                    cur_img = downscale_local_mean(img, (downscale, downscale))
-                else:
-                    cur_img = img
-                
-                x[start:start+arr_size] = x_flat
-                y[start:start+arr_size] = y_flat
-                z[start:start+arr_size] = cur_img.flatten()
-                start += arr_size
-                i +=1
-                
-            log.info(f"Read images into single flat array of length {len(z)}, last value x/y/i  {x[len(x)-1]}/ {y[len(y)-1]} / {z[len(z)-1]}")
-            
-            # Scale xy
-            x = x/np.max(x)
-            y = y/np.max(y)
-            
-            coeffs = self.fit_poly(x,y,z,
-                          trim_quantile=0,
-                          use_ridge=use_ridge,
-                          remove_zeroes=True,
-                          degree=degree,
-                          log_trans=log_trans)
-            
-            # Scale xy
-            X = X/np.max(X)
-            Y = Y/np.max(Y)
-            
-            z_fit = P.polyval2d(X, Y, coeffs)
-            
-            if log_trans:
-                z_fit = np.power(2, z_fit, out=z_fit)
-
-            if downscale > 1:
-                final_fit = resize(z_fit,
-                    training_imgs[0].shape,
-                    order=1,
-                    mode="edge")
-            else:
-                final_fit = z_fit
+        if self.bin_stat != "none":
+            final_fit = self.fit_binned(training_imgs, use_ridge=use_ridge, degree=degree, log_trans=log_trans)
         else:
-            fit_sum = None
-            i =0
-            for img in training_imgs:
-                log.info(f"Fitting poly to image {i}")
-                
-                if downscale > 1:
-                    log.debug(f"Downscaling images by {downscale}x")
-                    cur_img = downscale_local_mean(img, (downscale, downscale))
-                else:
-                    cur_img = img
-                
-                cur_ff = self.fit_poly_img(cur_img, use_ridge=use_ridge, remove_zeroes=True, degree=degree, trim_quantile=0, log_trans=log_trans)
-
-                if fit_sum is None:
-                    fit_sum = cur_ff
-                else:
-                    fit_sum += cur_ff
-                i += 1
-                
-            # Calculate the average over the images
-            fit_avg = fit_sum / len(training_imgs)
-            
-            if downscale > 1:
-                # Upsize with bilinear interpolation
-                final_fit = resize(fit_avg,
-                                training_imgs[0].shape,
-                                order=1,
-                                mode="edge")
-            else:
-                final_fit = fit_avg
+            final_fit = self.fit_block_mean(training_imgs, use_ridge=use_ridge, degree=degree, log_trans=log_trans)
 
         # Normalize flatfield to mean
         flatfield = final_fit / np.mean(final_fit)
@@ -519,32 +508,114 @@ class FlatFieldTrainer():
         log.info("Done, successfully completed")
 
 
-    def fit_poly_img(self, image, scale_xy=True, trim_quantile=0, use_ridge=False, remove_zeroes=True, degree=2, log_trans=False):
-        Y, X = np.mgrid[:image.shape[0], :image.shape[1]]
-        Z = image
-        
-        x = X.flatten()
-        y = Y.flatten()
-        z = Z.flatten()
-        
-        if scale_xy:
-            x = x / np.max(x)
-            y = y / np.max(y)
+    def fit_block_mean(self, training_imgs, use_ridge=False, degree=0, log_trans=False, downscale=4):
 
-        coeffs = self.fit_poly(x,y,z, trim_quantile=trim_quantile, use_ridge=use_ridge, remove_zeroes=remove_zeroes, degree=degree, log_trans=log_trans)
-        
-        if scale_xy:
-            Y = Y/np.max(Y)
-            X = X/np.max(X)
+        # TODO: downscale_local_mean zero pads edge blocks when the image is not divisible by downscale, biasing edges low.
+        # Could use block_reduce(img.astype(np.float32), (downscale, downscale), func=np.nanmean, cval=np.nan) to average over real pixels only
 
+        # Combine the block means of all images into one flat vector and fit a single model
+        tmp = downscale_local_mean(training_imgs[0], (downscale, downscale))
+        Y, X = np.mgrid[:tmp.shape[0], :tmp.shape[1]]
+        y_flat = Y.flatten()
+        x_flat = X.flatten()
+            
+        # Size from what was actually loaded, the provider can return more or fewer than nimg
+        nimg = len(training_imgs)
+        arr_size=tmp.shape[0] * tmp.shape[1]
+            
+        log.debug(f"Creating new flat array of size: {arr_size*nimg} of approx {(arr_size*nimg*2)/ float(1024*1024)} mb")
+        x = np.empty(tmp.shape[0] * tmp.shape[1] * nimg, dtype=np.uint16)
+        y = np.empty(tmp.shape[0] * tmp.shape[1] * nimg, dtype=np.uint16)
+        z = np.empty(tmp.shape[0] * tmp.shape[1] * nimg, dtype=np.uint16)
+        
+        start = 0
+        for img in training_imgs:
+            if downscale > 1:
+                log.debug(f"Downscaling images by {downscale}x")
+                cur_img = downscale_local_mean(img, (downscale, downscale))
+            else:
+                cur_img = img
+            
+            x[start:start+arr_size] = x_flat
+            y[start:start+arr_size] = y_flat
+            z[start:start+arr_size] = cur_img.flatten()
+            start += arr_size
+            
+        log.info(f"Read images into single flat array of length {len(z)}, last value x/y/i  {x[len(x)-1]}/ {y[len(y)-1]} / {z[len(z)-1]}")
+        
+        # Scale xy
+        x = x/np.max(x)
+        y = y/np.max(y)
+        
+        coeffs = self.fit_poly(x,y,z,
+                      trim_quantile=0,
+                      use_ridge=use_ridge,
+                      remove_zeroes=True,
+                      degree=degree,
+                      log_trans=log_trans)
+        
+        # Scale xy
+        X = X/np.max(X)
+        Y = Y/np.max(Y)
+        
         z_fit = P.polyval2d(X, Y, coeffs)
         
         if log_trans:
             z_fit = np.power(2, z_fit, out=z_fit)
-        
-        return(z_fit)
 
-    
+        # Upsize back to the full image with bilinear interpolation
+        if downscale > 1:
+            z_fit = resize(z_fit,
+                training_imgs[0].shape,
+                order=1,
+                mode="edge")
+
+        return z_fit
+
+
+    def fit_binned(self, training_imgs, use_ridge=False, degree=0, log_trans=False):
+
+        H, W = training_imgs[0].shape
+        bin_values = bin_statistic(training_imgs, self.bin_size, stat=self.bin_stat, trim=self.bin_trim, min_pixels=self.bin_min_pixels)
+        nby, nbx = bin_values.shape
+
+        # Bin centres in full image pixel units, normalised the same way as the full grid below
+        yc = ((np.arange(nby) + 0.5) * self.bin_size - 0.5) / (H - 1)
+        xc = ((np.arange(nbx) + 0.5) * self.bin_size - 0.5) / (W - 1)
+        Yb, Xb = np.meshgrid(yc, xc, indexing="ij")
+        keep = np.isfinite(bin_values)
+
+        # PE poly (degree <= 0) has 15 terms, the full model (degree + 1)^2
+        ncoef = 15 if degree <= 0 else (degree + 1) ** 2
+        if np.sum(keep) < ncoef:
+            raise ValueError(f"Only {np.sum(keep)} bins left after filtering, need at least {ncoef} to fit the polynomial. Use more images, a larger --bin_size or a lower --bin_min_pixels")
+
+        coeffs = self.fit_poly(Xb[keep], Yb[keep], bin_values[keep],
+            trim_quantile=0,
+            use_ridge=use_ridge,
+            remove_zeroes=False,
+            degree=degree,
+            log_trans=log_trans)
+
+        if self.plot:
+            fit_at_bins = P.polyval2d(Xb, Yb, coeffs)
+            if log_trans:
+                fit_at_bins = np.power(2, fit_at_bins)
+            os.makedirs(self.out, exist_ok=True)
+            plot_binned_fit(bin_values, fit_at_bins, f"{self.out}/binned_fit.png")
+
+        # Evaluate directly on the full resolution grid, no resize needed
+        Y, X = np.mgrid[:H, :W]
+        X = X / (W - 1)
+        Y = Y / (H - 1)
+        z_fit = P.polyval2d(X, Y, coeffs)
+
+        if log_trans:
+            z_fit = np.power(2, z_fit, out=z_fit)
+
+        return z_fit
+
+
     def fit_poly(self, x, y, z, trim_quantile=0, use_ridge=False, remove_zeroes=True, degree=2, log_trans=False):
         
         nobs_in = len(z)
@@ -801,8 +872,11 @@ if __name__ == "__main__":
     parser.add_argument('--bins', help="The number of 2d bins to use in validating. Must evenly divide the image size, e.g. 10, 20, 40 for 2160 px. Use a lower number for sparse images", type=int, default=20, required=False)
     parser.add_argument('--pe_index', help="PerkinElmer index.xml file to extract flatfields when --mode PE", default=None, required=False)
     parser.add_argument('--degree', help="[POLY only] The degree for the polynomial. If set to zero, uses PE poly (see docs)", type=int, default=0)
-    parser.add_argument('--onemodel', help="[POLY only] Combine all images into one flat vector and fit on that", action='store_true', default=False)
     parser.add_argument('--log_trans', help="[POLY only] Fit the polynomial on log2 transformed intensities. Non-positive pixels are dropped", action='store_true', default=False)
+    parser.add_argument('--bin_stat', help="[POLY only] Fit the polynomial on one value per spatial bin, pooling the foreground pixels of all images, instead of 4x4 block means. none uses the previous 4x4 block mean fit", choices=["none", "mean", "median", "trimmed"], default="mean")
+    parser.add_argument('--bin_size', help="[POLY only] Bin edge in px for --bin_stat, must evenly divide the image size", type=int, default=20)
+    parser.add_argument('--bin_trim', help="[POLY only] Fraction trimmed from each end within a bin for --bin_stat trimmed", type=float, default=0.1)
+    parser.add_argument('--bin_min_pixels', help="[POLY only] Bins with fewer foreground pixels (over all images) are left out of the fit with --bin_stat", type=int, default=50)
     parser.add_argument('--flatfield', help="[TEST] Path to previous results", default=None)
     parser.add_argument('--seed', help="Seed for the random image/plane sampling, set for reproducible flatfields. Defaults to unseeded", type=int, default=None)
     parser.add_argument('--verbose', help="Set log level to DEBUG", action='store_true', default=False)
@@ -855,6 +929,10 @@ if __name__ == "__main__":
     print("pseudoreplicates test:\t" + str(args.pseudoreplicates_test))
     print("bins:\t" + str(args.bins))
     print("log trans:\t" + str(args.log_trans))
+    print("bin stat:\t" + str(args.bin_stat))
+    print("bin size:\t" + str(args.bin_size))
+    print("bin trim:\t" + str(args.bin_trim))
+    print("bin min px:\t" + str(args.bin_min_pixels))
     print("seed:\t\t" + str(args.seed))
     #print("degree:\t" + str(args.degree))
 
@@ -880,7 +958,11 @@ if __name__ == "__main__":
                             pseudoreplicates=args.pseudoreplicates,
                             pseudoreplicates_test=args.pseudoreplicates_test,
                             nimg_validate=args.nimg_test,
-                            bins=args.bins)
+                            bins=args.bins,
+                            bin_stat=args.bin_stat,
+                            bin_size=args.bin_size,
+                            bin_trim=args.bin_trim,
+                            bin_min_pixels=args.bin_min_pixels)
     
     # Test mode
     if (args.flatfield is not None):
@@ -891,7 +973,7 @@ if __name__ == "__main__":
     if (args.mode == "BASICPY"):                 
         trainer.train_basicpy()
     elif (args.mode == "POLY"):
-        trainer.train_polynomial(use_ridge=args.ridge, degree=args.degree, one_model=args.onemodel, log_trans=args.log_trans)
+        trainer.train_polynomial(use_ridge=args.ridge, degree=args.degree, log_trans=args.log_trans)
     elif (args.mode == "PE"):
         
         if args.pe_index is None:

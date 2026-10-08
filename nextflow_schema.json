@@ -164,6 +164,27 @@
           "enum": ["otsu_log", "otsu"],
           "description": "Threshold used with ff_threshold for POLY fitting and the validation images. 'otsu_log': Otsu on log intensities after flooring low values (same as sc_debris_method Otsu_log). 'otsu': 2 class Otsu divided by 4, more lenient but lets background through when the signal is dim."
         },
+        "ff_bin_stat": {
+          "type": "string",
+          "default": "mean",
+          "enum": ["mean", "median", "trimmed", "none"],
+          "description": "[POLY only] Summarise the thresholded images into one value per ff_bin_size bin, pooling the foreground pixels of all images, and fit the polynomial on those bins with equal weight. 'mean': smoothest fit. 'median': ignores bright outliers (debris) but noisier. 'trimmed': mean after dropping ff_bin_trim from each end per bin. 'none': previous behaviour, fit on 4x4 block means of every image."
+        },
+        "ff_bin_size": {
+          "type": "integer",
+          "default": 20,
+          "description": "[POLY only] Bin edge in px for ff_bin_stat, must evenly divide the image size (20 gives 108x108 bins at 2160 px)."
+        },
+        "ff_bin_trim": {
+          "type": "number",
+          "default": 0.1,
+          "description": "[POLY only] Fraction dropped from each end within a bin when ff_bin_stat is 'trimmed'."
+        },
+        "ff_bin_min_pixels": {
+          "type": "integer",
+          "default": 50,
+          "description": "[POLY only] Bins with fewer foreground pixels, pooled over all images, are left out of the fit."
+        },
         "ff_degree": {
           "type": "integer",
           "default": 0,

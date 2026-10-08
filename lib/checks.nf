@@ -308,6 +308,10 @@ def checkParamsFlatfield(params) {
         if (!(params.ff_threshold_mode in valid_threshold_modes)) {
             error("ff_threshold_mode must be one of ${valid_threshold_modes} but got: ${params.ff_threshold_mode}")
         }
+        def valid_bin_stats = ["mean", "median", "trimmed", "none"]
+        if (!(params.ff_bin_stat in valid_bin_stats)) {
+            error("ff_bin_stat must be one of ${valid_bin_stats} but got: ${params.ff_bin_stat}")
+        }
     }
 }
 
