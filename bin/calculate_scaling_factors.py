@@ -544,8 +544,12 @@ def apply_skip_scaling(scaling_index, channel_map):
 
 def compute_sigmoid_params(scaling_index, channel_map, image_df, controls, plate_col, sigmoid_tol,
                             skip_sigmoid=False, debris_min_ratio=2.0, debris_max_pct=10.0, skip_debris_removal=False,
-                            warnings=None):
+                            warnings=None, sigmoid_inputs=None):
     """Per channel: fit sigmoid bias/slope from control-image lower/upper quantiles (R lines 236-292).
+
+    sigmoid_inputs, when given, is a list that each fitted channel's per-image
+    lower/upper values (exactly what x1/x2 are the quantiles of) get appended to,
+    for sigmoid_inputs.tsv and the QC report's density plots.
 
     The fitted bias/slope are in RAW intensity units, because that's what they
     get applied to: rescale_stack_inplace evaluates sigmoid(stack[channel], ...)
@@ -626,6 +630,13 @@ def compute_sigmoid_params(scaling_index, channel_map, image_df, controls, plate
             "lower": lower_values,
             "upper": upper_values,
         }, index=image_df.index).loc[controls_merged.index]
+
+        if sigmoid_inputs is not None:
+            rows = cur_df.assign(channel=channel)
+            for col in ["well", "field"]:
+                if col in image_df.columns:
+                    rows[col] = image_df.loc[cur_df.index, col].values
+            sigmoid_inputs.append(rows)
 
         # Raw intensity units - see this function's docstring on why uint_max isn't applied.
         lower_q = cur_df.groupby("plate")["lower"].quantile(lower_quantile)
@@ -826,6 +837,22 @@ def _write_channel_value_file(scaling_index, column, path):
         fh.write(" ".join(tokens))
 
 
+SIGMOID_INPUT_COLS = ["plate", "channel", "well", "field", "lower", "upper"]
+
+
+def write_sigmoid_inputs(sigmoid_inputs, output_dir):
+    """Write the per-image lower/upper values behind each plate's x1/x2 (one row per control image per fitted channel).
+
+    Always written, header-only when no channel fit a sigmoid, so the file exists whenever this step ran.
+    """
+    if sigmoid_inputs:
+        df = pd.concat(sigmoid_inputs, ignore_index=True)
+    else:
+        df = pd.DataFrame(columns=SIGMOID_INPUT_COLS)
+    df = df.reindex(columns=SIGMOID_INPUT_COLS)
+    df.to_csv(f"{output_dir}/sigmoid_inputs.tsv", sep="\t", index=False)
+
+
 def write_outputs(scaling_index, output_dir):
     scaling_index.to_csv(f"{output_dir}/scaling_index.tsv", sep="\t", index=True, index_label="scaling_key")
     _write_channel_value_file(scaling_index, "scale_factor", f"{output_dir}/scaling_factors.txt")
@@ -901,9 +928,10 @@ def main():
                                            args.offset_mode, args.min_cells_per_well)
     scaling_index = apply_skip_scaling(scaling_index, channel_map)
 
+    sigmoid_inputs = []
     scaling_index = compute_sigmoid_params(scaling_index, channel_map, image_df, controls, args.plate_col, args.sigmoid_tol,
                                             args.skip_sigmoid, args.debris_min_ratio, args.debris_max_pct, args.skip_debris_removal,
-                                            warnings)
+                                            warnings, sigmoid_inputs)
 
     # Before fill_missing_sigmoid, so a borrowing channel inherits its source's exact
     # per-plate NaN pattern and the mean-fill hotfix below then treats the two identically
@@ -914,6 +942,7 @@ def main():
     scaling_index = compute_channel_medians(scaling_index)
 
     write_outputs(scaling_index, args.output)
+    write_sigmoid_inputs(sigmoid_inputs, args.output)
     warnings.write(f"{args.output}/scaling_warnings.tsv")
     log.info("Done")
 

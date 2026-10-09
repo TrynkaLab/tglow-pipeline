@@ -226,6 +226,8 @@ process qc_render_report {
         // consensus_scaling_factors. Numbered to dodge the shared basename; an empty
         // list stages nothing and the glob below then expands to no files.
         path scaling_warnings, stageAs: "scaling_warnings/warn*.tsv"
+        // Per control image values behind the sigmoid x1/x2 (or the NO_SIGMOID_INPUTS placeholder)
+        path sigmoid_inputs
         path debris_pngs, stageAs: "debris_samples/*"
         path well_qc
         val pipeline_version
@@ -265,6 +267,7 @@ process qc_render_report {
         --scaling_index ${scaling_index} \
         --sc_params '${sc_params_json}' \
         ${warnings_flag} \
+        --sigmoid_inputs ${sigmoid_inputs} \
         --debris_samples_dir debris_samples \
         --well_qc ${well_qc}
         """

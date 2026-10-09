@@ -194,6 +194,11 @@ workflow finalize_images {
         // --scaling_warnings, so no warnings panel is drawn - see qc_report.nf.
         scaling_warnings = Channel.value([])
 
+        // sigmoid_inputs.tsv (per control image values behind the sigmoid x1/x2, drawn as
+        // densities in Tab 6) is autoscale-only too. Not replaced by consensus below, which
+        // carries this batch's sigmoid over unchanged, so these inputs still match the curves.
+        sigmoid_inputs_file = Channel.value(file("NO_SIGMOID_INPUTS"))
+
         if (!sc_scale_in_finalize && run_scaling) {
             if (sc_autoscale) {
                 // Auto scaling: aggregate per-well parquet output into one directory per
@@ -232,6 +237,7 @@ workflow finalize_images {
                 bias_file = estimate_scaling_factors.out.bias_file
                 scaling_index_file = estimate_scaling_factors.out.scaling_index_file
                 scaling_warnings = estimate_scaling_factors.out.scaling_warnings_file
+                sigmoid_inputs_file = estimate_scaling_factors.out.sigmoid_inputs_file
 
                 // Cross-batch consensus: pool this batch's index with the reference batches'
                 // and recompute over the combined plate set. Everything downstream is
@@ -375,4 +381,5 @@ workflow finalize_images {
         measurements = measure_intensity.out.measurements
         scaling_index_file = scaling_index_file
         scaling_warnings = scaling_warnings
+        sigmoid_inputs_file = sigmoid_inputs_file
 }

@@ -327,6 +327,7 @@ workflow run_pipeline {
                 registration_out,
                 finalize_images.out.scaling_index_file,
                 finalize_images.out.scaling_warnings,
+                finalize_images.out.sigmoid_inputs_file,
                 finalize_images.out.measured_images_and_masks,
                 well_index_file,
             )

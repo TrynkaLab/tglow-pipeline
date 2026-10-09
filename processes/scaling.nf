@@ -68,6 +68,8 @@ process calculate_scaling_factors {
         path "sigmoid_slope.txt", emit: scaling_slope
         path "scaling_index.tsv", emit: scaling_index
         path "scaling_warnings.tsv", emit: scaling_warnings
+        // Per control image lower/upper values behind each plate's sigmoid x1/x2, for the QC report's density plots
+        path "sigmoid_inputs.tsv", emit: sigmoid_inputs
     script:
         cmd =
         """
@@ -109,6 +111,7 @@ process calculate_scaling_factors {
         touch sigmoid_slope.txt
         touch scaling_index.tsv
         touch scaling_warnings.tsv
+        touch sigmoid_inputs.tsv
         """
 }
 
