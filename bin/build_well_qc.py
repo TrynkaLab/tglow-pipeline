@@ -268,7 +268,7 @@ def main():
     parser.add_argument("--registration_feature_pattern", default="registration_corr", help="Substring identifying per-channel-pair registration correlation columns")
     parser.add_argument("--min_signal_ratio", type=float, default=1.5, help="A cell counts as low signal when its intensity is below this multiple of its own field's background")
     parser.add_argument("--max_pct_low_signal", type=float, default=25.0, help="WARN a well when more than this percent of its cells are low signal in any checked channel")
-    parser.add_argument("--signal_stat", default="median", help="Per-cell statistic compared against the field background (e.g. median, mean)")
+    parser.add_argument("--signal_stat", default="q95", help="Per-cell statistic compared against the field background (e.g. q95, median, mean)")
     parser.add_argument("--skip_channels", default=None, help="Comma-separated 0-indexed channels to leave out of the intensity check (e.g. brightfield, where 'above background' isn't meaningful)")
     args = parser.parse_args()
 

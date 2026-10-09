@@ -644,7 +644,7 @@
         },
         "qc_signal_stat": {
           "type": "string",
-          "default": "median",
+          "default": "q95",
           "description": "Per-cell statistic compared against the field background in the intensity check (e.g. median, mean). Must be a stat measure_intensity actually computes, i.e. a ch<N>__<stat> column."
         },
         "qc_intensity_skip_channels": {
