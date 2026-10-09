@@ -45,8 +45,15 @@ REQUIRED_CHANNEL_MAP_COLS = [
     "plate_offset_feature",
     "sigmoid_lower_feature",
     "sigmoid_upper_feature",
+    "sigmoid_lower_quantile",
+    "sigmoid_upper_quantile",
     "control_population",
 ]
+
+# Quantile (0-1) taken across a plate's control images of sigmoid_lower_feature/
+# sigmoid_upper_feature to give the sigmoid's x1/x2. Required columns, but only need
+# a value on rows that actually fit a sigmoid.
+SIGMOID_QUANTILE_COLS = ["sigmoid_lower_quantile", "sigmoid_upper_quantile"]
 
 # Optional channel_map columns; missing entirely or blank per-row both default to False.
 TRUE_VALUES = {"true", "t", "1", "yes", "y"}
@@ -107,6 +114,12 @@ def load_channel_map(path):
     One further optional column, sigmoid_from_channel, names another
     channel_map row (by its `name`) whose fitted sigmoid this channel should
     borrow -- see apply_sigmoid_from_channel.
+
+    sigmoid_lower_quantile/sigmoid_upper_quantile (required columns, 0-1) set
+    which quantile of sigmoid_lower_feature/sigmoid_upper_feature across a
+    plate's control images becomes the sigmoid's x1/x2 (e.g. 0.95 and 0.5 for
+    the q95/median used previously). They may be blank on rows that don't fit
+    a sigmoid; compute_sigmoid_params errors if a fitting row leaves them unset.
     """
     channel_map = pd.read_csv(path, sep="\t")
 
@@ -114,8 +127,26 @@ def load_channel_map(path):
     if missing:
         raise ValueError(f"channel_map is missing required columns: {missing}")
 
+    for col in SIGMOID_QUANTILE_COLS:
+        channel_map[col] = [_parse_quantile(v, col, name) for v, name in zip(channel_map[col], channel_map["name"])]
+
     channel_map = channel_map.drop(columns=["ref_plate", "plate", "cycle"], errors="ignore")
     return channel_map
+
+
+def _parse_quantile(val, col, name):
+    """A channel_map quantile cell as a float in [0, 1], or NaN when unset."""
+    if pd.isna(val) or str(val).strip().lower() in UNSET_VALUES:
+        return np.nan
+
+    try:
+        q = float(val)
+    except ValueError:
+        raise ValueError(f"channel_map row '{name}': {col} '{val}' is not a number - expected a quantile between 0 and 1 (e.g. 0.5 for the median)")
+
+    if not 0 <= q <= 1:
+        raise ValueError(f"channel_map row '{name}': {col} {q} is outside 0-1 - expected a quantile (e.g. 0.95, not 95)")
+    return q
 
 
 CHANNEL_COLUMN_RE = re.compile(r"^ch(\d+)__(.+)$")
@@ -158,6 +189,8 @@ def build_dynamic_range_channel_map(cell_df, q1):
             "plate_offset_feature": np.nan,
             "sigmoid_lower_feature": np.nan,
             "sigmoid_upper_feature": np.nan,
+            "sigmoid_lower_quantile": np.nan,
+            "sigmoid_upper_quantile": np.nan,
             "control_population": np.nan,
         })
 
@@ -572,6 +605,12 @@ def compute_sigmoid_params(scaling_index, channel_map, image_df, controls, plate
             # leave sigmoid_bias/slope unset for this channel - see docstring.
             continue
 
+        lower_quantile = ch_row["sigmoid_lower_quantile"]
+        upper_quantile = ch_row["sigmoid_upper_quantile"]
+        if pd.isna(lower_quantile) or pd.isna(upper_quantile):
+            raise ValueError(f"channel {channel} ('{ch_row['name']}') fits a sigmoid but sigmoid_lower_quantile/sigmoid_upper_quantile "
+                             f"are not both set (got {lower_quantile}/{upper_quantile}) - set them, or set skip_sigmoid")
+
         control_population = ch_row.get("control_population")
         controls_merged = controls_for(control_population)
 
@@ -589,8 +628,8 @@ def compute_sigmoid_params(scaling_index, channel_map, image_df, controls, plate
         }, index=image_df.index).loc[controls_merged.index]
 
         # Raw intensity units - see this function's docstring on why uint_max isn't applied.
-        lower_q = cur_df.groupby("plate")["lower"].quantile(0.95)
-        upper_q = cur_df.groupby("plate")["upper"].median()
+        lower_q = cur_df.groupby("plate")["lower"].quantile(lower_quantile)
+        upper_q = cur_df.groupby("plate")["upper"].quantile(upper_quantile)
 
         for plate in lower_q.index:
             x1 = lower_q[plate]
@@ -800,7 +839,7 @@ def main():
                     "from cell- and image-level intensity feature parquet files."
     )
     parser.add_argument("--input", required=True, help="Directory of per-plate subdirs, each holding that plate's object_features.parquet/image_features.parquet (as produced by measure_intensity + stage_as_plate)")
-    parser.add_argument("--channel_map", default=None, help="TSV describing the channel layout, extended with dynamic_range_feature/plate_offset_feature/sigmoid_lower_feature/sigmoid_upper_feature/control_population columns. If omitted, a dynamic-range-only channel_map is auto-built from --q1")
+    parser.add_argument("--channel_map", default=None, help="TSV describing the channel layout, extended with dynamic_range_feature/plate_offset_feature/sigmoid_lower_feature/sigmoid_upper_feature/sigmoid_lower_quantile/sigmoid_upper_quantile/control_population columns. If omitted, a dynamic-range-only channel_map is auto-built from --q1")
     parser.add_argument("--controls", default=None, help="TSV with <plate> <well> <control_type> columns. If omitted, plate-offset correction is skipped (plate_offset=1.0 for every channel/plate)")
     parser.add_argument("--output", required=True, help="Output directory")
     parser.add_argument("--q1", default=None, help="Per-cell/image feature stat suffix (e.g. 'q99.9999') used to auto-build a channel_map's dynamic_range_feature when --channel_map is omitted")

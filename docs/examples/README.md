@@ -39,7 +39,7 @@ Merges `P2` onto `P1` as cycle 2, aligning on each plate's channel 0 (`DAPI`/`DA
 
 Drives both `calculate_scaling_factors` (`dynamic_range_feature`/
 `plate_offset_feature`/`sigmoid_lower_feature`/`sigmoid_upper_feature`/
-`control_population`) and `measure_intensity`'s `--intensity-mask`
+`sigmoid_lower_quantile`/`sigmoid_upper_quantile`/`control_population`) and `measure_intensity`'s `--intensity-mask`
 (`measure_in`). `channel` is the original, per-plate channel number the
 manifest uses - not the final merged index - and `cycle` says which imaging
 cycle it belongs to: `1` is the reference cycle, `2` the first merged query
@@ -79,6 +79,17 @@ cell-free region) and `otsu_log` (Otsu threshold on log-transformed pixels,
 more robust than plain `otsu` on skewed fluorescence intensities). Both are
 fitted in raw intensity units, per plate, across that channel's
 `control_population` images.
+
+`sigmoid_lower_quantile`/`sigmoid_upper_quantile` (required columns, 0-1) set
+how those per-image values are summarised across a plate's control images: the
+lower point is that quantile of `sigmoid_lower_feature`, the upper point that
+quantile of `sigmoid_upper_feature`. Here `0.95` and `0.5` - the 95th percentile
+of the background level, so nearly every control image's background stays
+below the curve, and the median of the signal onset. A higher lower quantile
+protects more of the background from scaling; a lower upper quantile brings
+the full scale factor in earlier. Rows that don't fit a sigmoid (blank
+`sigmoid_lower_feature`, `skip_sigmoid`, or borrowing one via
+`sigmoid_from_channel`) can leave both blank.
 
 `0:in`/`0:ex`
 reference the inclusive/exclusive channels demultiplexed from masking

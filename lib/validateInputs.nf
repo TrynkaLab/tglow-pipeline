@@ -234,7 +234,8 @@ def validateControlListContent(String path) {
 def validateChannelMapContent(String path) {
     def CHANNEL_MAP_COLUMNS = ["cycle", "channel", "name", "dynamic_range_feature",
                                "plate_offset_feature", "sigmoid_lower_feature",
-                               "sigmoid_upper_feature", "control_population"] as Set
+                               "sigmoid_upper_feature", "sigmoid_lower_quantile",
+                               "sigmoid_upper_quantile", "control_population"] as Set
     // An original per-plate channel number, optionally ':in'/':ex' for a mask channel
     def CHANNEL_REF_RE = ~/^[0-9]+(:(in|ex))?$/
 
@@ -286,6 +287,23 @@ def validateChannelMapContent(String path) {
         rowErrors << checkRequired(cycle, SINGLE_INT_RE(), "cycle", "a single integer (1 = the reference cycle)")
         rowErrors << checkRequired(channel, CHANNEL_REF_RE, "channel", "an integer, optionally suffixed ':in'/':ex' (e.g. 0, 0:in)")
         rowErrors << checkRequired(name, null, "name", "a channel label")
+
+        // The sigmoid quantiles only need a value on rows that fit a sigmoid: a
+        // sigmoid_lower_feature set and skip_sigmoid not true
+        def skipSigmoid = colIndex.containsKey("skip_sigmoid") &&
+                          ["true", "t", "1", "yes", "y"].contains(fields[colIndex.skip_sigmoid].toLowerCase())
+        def fitsSigmoid = !isBlankish(fields[colIndex.sigmoid_lower_feature]) && !skipSigmoid
+        ["sigmoid_lower_quantile", "sigmoid_upper_quantile"].each { col ->
+            def value = fields[colIndex[col]]
+            if (isBlankish(value)) {
+                if (fitsSigmoid) {
+                    rowErrors << ("${col} is required because sigmoid_lower_feature is set - use a quantile " +
+                                  "between 0 and 1 (e.g. 0.95, or 0.5 for the median), or set skip_sigmoid").toString()
+                }
+            } else if (!value.isBigDecimal() || value.toBigDecimal() < 0 || value.toBigDecimal() > 1) {
+                rowErrors << "${col} '${value}' is invalid - use a quantile between 0 and 1 (e.g. 0.95, not 95)".toString()
+            }
+        }
 
         // Collected for the whole-file checks below, but only from rows that
         // parsed - a blank/non-numeric cycle is already reported above.

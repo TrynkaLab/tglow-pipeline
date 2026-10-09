@@ -84,7 +84,16 @@ REQUIRED_CHANNEL_MAP_COLS = [
     "plate_offset_feature",
     "sigmoid_lower_feature",
     "sigmoid_upper_feature",
+    "sigmoid_lower_quantile",
+    "sigmoid_upper_quantile",
     "control_population",
+]
+
+# Numeric columns passed through unchanged, apart from an unset value becoming a real NA.
+# calculate_scaling_factors.py parses and range-checks them.
+QUANTILE_COLS = [
+    "sigmoid_lower_quantile",
+    "sigmoid_upper_quantile",
 ]
 
 NO_REGISTRATION_MANIFEST = "NO_REGISTRATION_MANIFEST"
@@ -290,7 +299,7 @@ def load_channel_map(path):
 
     # Normalize the name-like columns up front so the written map carries NAs rather
     # than the "none" sentinel - prefix_feature does the same for FEATURE_COLS.
-    for col in [c for c in NAME_COLS if c in channel_map.columns]:
+    for col in [c for c in NAME_COLS + QUANTILE_COLS if c in channel_map.columns]:
         channel_map[col] = [pd.NA if is_unset(v) else str(v).strip() for v in channel_map[col]]
 
     if "measure_in" not in channel_map.columns:
