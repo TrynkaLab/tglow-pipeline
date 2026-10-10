@@ -20,6 +20,8 @@ process finalize {
         path scaling_file
         path slope_file
         path bias_file
+        // md5 of the small user files this task reads (contentHash), only feeds the cache key
+        val user_inputs_md5
     output:
         tuple val(well), path("{scaled,unscaled}/${well.relpath}/*.tiff"), emit: processed_output
         tuple val(well), path("masks/${well.relpath}/*.tiff"), emit: mask_output
@@ -195,6 +197,8 @@ process rescale {
         path scaling_file
         path slope_file
         path bias_file
+        // md5 of the small user files this task reads (contentHash), only feeds the cache key
+        val user_inputs_md5
     output:
         tuple val(well), path("scaled/${well.relpath}/*.ome.tiff"), emit: processed_output
     script:

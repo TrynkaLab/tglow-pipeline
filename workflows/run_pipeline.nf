@@ -2,7 +2,7 @@
 include { validateParameters } from 'plugin/nf-schema'
 
 // Processes
-include { asBoolean; wellToPath; pathFingerprint } from '../lib/utils.nf'
+include { asBoolean; wellToPath; pathFingerprint; contentHash } from '../lib/utils.nf'
 include  { checkParamsMain } from '../lib/checks.nf'
 include { deconvolute } from '../processes/decon.nf'
 include { register } from '../processes/registration.nf'
@@ -285,17 +285,22 @@ workflow run_pipeline {
             }      
             
             // Run cellprofiler        
+            // The cppipe and plugins are user-supplied, hash their contents/listing (see contentHash)
+            cpr_pipeline_path = (params.rn_max_project || params.rn_hybrid) ? params.cpr_pipeline_2d : params.cpr_pipeline_3d
+            cpr_plugins_fp = (params.cpr_plugins && file(params.cpr_plugins).isDirectory()) ? pathFingerprint(file(params.cpr_plugins).listFiles().toList()) : "none"
+            cpr_inputs_md5 = "${contentHash([cpr_pipeline_path])}:${cpr_plugins_fp}"
             if (params.cpr_run && params.rn_cache_images) {
                 // Run cellprofiler on cached images
-                cellprofiler_out = cellprofiler(finalize_images_and_masks, cpr_pipeline)
+                cellprofiler_out = cellprofiler(finalize_images_and_masks, cpr_pipeline, cpr_inputs_md5)
             } else if (params.cpr_run) {
-                // This does not cache images
+                // This does not cache images, and also reads the manual scaling files
                 cellprofiler_out = finalize_and_cellprofiler(finalize_in,
                                                             flatfield_out,
                                                             scaling_file,
                                                             slope_file,
                                                             bias_file,
-                                                            cpr_pipeline)
+                                                            cpr_pipeline,
+                                                            "${cpr_inputs_md5}:${contentHash([params.sc_manualscale, params.sc_scale_slope, params.sc_scale_bias])}")
             }
 
             //------------------------------------------------------------

@@ -2,7 +2,7 @@
 
 include { stage_as_plate as qc_stage_as_plate } from '../processes/intensity.nf'
 include { qc_select_decon_samples; qc_decon_samples; qc_select_debris_samples; qc_debris_samples; qc_render_report; qc_well_table } from '../processes/qc.nf'
-include { groupMeasurementsByPlate; collectPlateDirs } from '../lib/utils.nf'
+include { groupMeasurementsByPlate; collectPlateDirs; wellToPath; pathFingerprint; contentHash } from '../lib/utils.nf'
 
 // Builds the self-contained QC report (params.qc_run). Tab 1 (general QC) is always
 // produced from measure_intensity's output (guaranteed present - qc_run requires
@@ -49,7 +49,9 @@ workflow qc_report {
         //------------------------------------------------------------------------
         if (has_registration) {
             registration_images_dir = file(params.rn_publish_dir + "/registration")
-            registration_barrier = registration_out.collect()
+            // Fingerprint of every registration output rather than the collected tuples, so it's
+            // order independent and changes when a storeDir output is regenerated
+            registration_barrier = registration_out.map{ row -> row[-1] }.collect().map{ ps -> pathFingerprint(ps) }
         } else {
             registration_images_dir = file("NO_REGISTRATION")
             registration_barrier = Channel.value(true)
@@ -67,7 +69,8 @@ workflow qc_report {
         show_flatfield = params.ff_run
         if (show_flatfield) {
             flatfields_dir = file(params.rn_publish_dir + "/flatfields")
-            flatfield_barrier = flatfield_out.collect()
+            // Same idea as registration_barrier above
+            flatfield_barrier = flatfield_out.map{ files, _string -> pathFingerprint(files) }
         } else {
             flatfields_dir = file("NO_FLATFIELDS")
             flatfield_barrier = Channel.value(true)
@@ -97,8 +100,8 @@ workflow qc_report {
         //
         // Note this makes Tab 4 wait on all of finalize_images' measurements, where
         // it previously only waited on decon itself - the before/after PNGs are now
-        // rendered at the end of the run. Nothing else changes: the raw and decon
-        // dirs are publish dirs read directly as path inputs.
+        // rendered at the end of the run. Only the sampled wells' raw/decon/registration
+        // dirs are staged, see qc_decon_samples.
         //------------------------------------------------------------------------
         dc_params_json = groovy.json.JsonOutput.toJson([
             dc_mode: params.dc_mode,
@@ -131,18 +134,25 @@ workflow qc_report {
                     .map { plate, well_id, field, n_cells -> tuple(well_id, plate, [], field, n_cells) }
             }
 
-            decon_barrier = decon_out.collect()
+            // Stage only the sampled well's dirs, plus a fingerprint of them (see qc_decon_samples)
+            decon_sample_inputs = decon_sample_tuples
+                .map { well_id, plate, qry_plates, field, n_cells ->
+                    def well = Well.fromPlateWell(plate, well_id)
+                    def raw = wellToPath(params.rn_image_dir, well, qry_plates)
+                    def decon = wellToPath(params.rn_decon_dir, well, qry_plates)
+                    def registration = has_registration ? [file("${params.rn_publish_dir}/registration/${plate}/${well.row}/${well.col}")] : []
+                    tuple(well, qry_plates, field, n_cells, raw, decon, registration, pathFingerprint(raw + decon + registration))
+                }
+
+            // Wait-only barrier, constant so it doesn't depend on decon's completion order
+            decon_barrier = decon_out.collect().map{ _rows -> true }
             // .ifEmpty([]) for the same reason as debris_images below: zero samples
             // (no segmented cells anywhere - a run where cellpose found nothing)
             // means qc_decon_samples is never invoked, and a bare .collect() on its
             // output would then never resolve - silently stalling qc_render_report.
-            decon_images = qc_decon_samples(
-                decon_sample_tuples,
-                file(params.rn_image_dir),
-                file(params.rn_decon_dir),
-                registration_images_dir,
-                decon_barrier,
-            ).images.collect().ifEmpty([])
+            // Sorted, as the collected order is task completion order
+            decon_images = qc_decon_samples(decon_sample_inputs, decon_barrier)
+                .images.collect().map{ ps -> ps.sort(false){ p -> p.toString() } }.ifEmpty([])
         } else {
             // Empty list + stageAs glob in qc_render_report means the "decon_samples"
             // dir simply won't exist - same convention already used elsewhere for a
@@ -211,7 +221,7 @@ workflow qc_report {
         // never gets invoked at all, and a bare .collect() on that process's output
         // then never resolves - which silently stalls qc_render_report forever
         // (nothing downstream of debris_images ever runs, no error is raised).
-        debris_images = qc_debris_samples(debris_with_images).images.collect().ifEmpty([])
+        debris_images = qc_debris_samples(debris_with_images).images.collect().map{ ps -> ps.sort(false){ p -> p.toString() } }.ifEmpty([])
 
         //------------------------------------------------------------------------
         // Render
@@ -220,7 +230,7 @@ workflow qc_report {
         // aggregated measurements and the same blacklist. The well index and registration
         // manifest let it flag wells that never made it to the measurements. Also fed into
         // the report, for the Well QC tab and Tab 1's failed/warned well counts.
-        qc_well_table(measurements_dir, blacklist_file, well_index_file, manifest_registration_file)
+        qc_well_table(measurements_dir, blacklist_file, well_index_file, manifest_registration_file, contentHash([params.rn_blacklist, params.rn_manifest_registration]))
 
         qc_render_report(
             measurements_dir,
@@ -246,6 +256,7 @@ workflow qc_report {
             debris_images,
             qc_well_table.out,
             workflow.manifest.version ?: "unknown",
+            contentHash([params.rn_manifest, params.rn_blacklist, params.rn_manifest_registration]),
         )
 
     emit:

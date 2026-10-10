@@ -103,35 +103,27 @@ process parse_fieldmatrix {
     
 }
 
-// Create a manifest for a dir of images if it does not exist yet
+// Write the well manifest of a plate of published processed images (same rows as
+// index_folder.py). Built from the wells the producing process emitted rather than by
+// indexing the published dir, so nothing is staged and the task only reruns when the plate's
+// set of wells changes, the only thing the manifest depends on. No stub block - the script
+// is cheap and env-free, so -stub-run exercises it as is
 process index_images {
-    label "normal"
-    
-    conda params.rn_conda_env
-    container params.rn_container
-    
-    //storeDir "${params.rn_publish_dir}/$input_dir/", saveAs: { filename -> filename.split('/')[-1] }
-    //storeDir "${params.rn_publish_dir}/$input_dir"
+    label "tiny"
+
     publishDir { "${params.rn_publish_dir}/$input_dir" }
     input:
-        val previous_completed
         val input_dir
-        path images, stageAs: "input_images"
-        val plate
+        // wells: sorted [row, col] pairs
+        tuple val(plate), val(wells)
     output:
         path "$plate/manifest.tsv"
     script:
-        """
-        index_folder.py \
-        --input input_images \
-        --plates $plate \
-        --output ./
-        """
-    stub:
+        // Literal \t / \n escapes, expanded by printf %b, so the whole manifest stays on one script line
+        rows = wells.collect{ w -> ["${w[0]}${w[1].padLeft(2, '0')}", w[0], w[1].toInteger(), plate, "none"].join("\\t") }.join("\\n")
         """
         mkdir -p $plate
-        cd $plate
-        touch manifest.tsv
+        printf '%b\\n' '${rows}' > $plate/manifest.tsv
         """
 }
 

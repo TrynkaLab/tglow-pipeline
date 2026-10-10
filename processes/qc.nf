@@ -55,21 +55,33 @@ process qc_decon_samples {
     publishDir "$params.rn_publish_dir/rr__qc/samples/decon"
 
     input:
-        tuple val(well_id), val(ref_plate), val(qry_plates), val(field), val(n_cells)
-        path raw_image_dir
-        path decon_dir
-        path registration_dir
+        // Only the sampled well's dirs are staged (one per cycle, see wellToPath), so the cache
+        // key doesn't depend on other wells/plates. input_fingerprint only feeds the cache key,
+        // catching regenerated storeDir inputs that the staged path hash misses under lenient
+        tuple val(well), val(qry_plates), val(field), val(n_cells), path(raw_dirs, stageAs: "raw/cycle?/*"), path(decon_dirs, stageAs: "decon/cycle?/*"), path(registration_dirs, stageAs: "registration_in/*"), val(input_fingerprint)
+        // Waits for every decon task, the value itself is constant
         val decon_barrier
     output:
         path "before_after/*.png", emit: images
     script:
+        well_id = well.well
+        ref_plate = well.plate
         merge_flag = qry_plates ? "--plate_merge " + qry_plates.join(" ") : ""
-        registration_flag = (registration_dir.name != "NO_REGISTRATION") ? "--registration_dir ${registration_dir}" : ""
+        registration_flag = registration_dirs ? "--registration_dir ./registration" : ""
+        // Rebuild <plate>/<row>/<col> from the per-cycle dirs, cycle<i> follows wellToPath's order
+        plates = [ref_plate] + (qry_plates ?: [])
+        link_cmd = ["raw", "decon"].collect{ dir -> plates.withIndex().collect{ plate, i ->
+            "mkdir -p ${dir}_images/${plate}/${well.row}\nln -s \$(pwd)/${dir}/cycle${i + 1}/${well.col} ${dir}_images/${plate}/${well.row}/${well.col}\n"
+        }.join("") }.join("")
+        if (registration_dirs) {
+            link_cmd += "mkdir -p registration/${ref_plate}/${well.row}\nln -s \$(pwd)/registration_in/${well.col} registration/${ref_plate}/${well.row}/${well.col}\n"
+        }
         """
+        ${link_cmd}
         mkdir -p before after before_after
 
         stage_cellprofiler.py \
-        --input ${raw_image_dir} \
+        --input ./raw_images \
         --output ./before \
         --output_format OME_TIFF \
         --well ${well_id} \
@@ -79,7 +91,7 @@ process qc_decon_samples {
         ${registration_flag}
 
         stage_cellprofiler.py \
-        --input ${decon_dir} \
+        --input ./decon_images \
         --output ./after \
         --output_format OME_TIFF \
         --well ${well_id} \
@@ -101,7 +113,7 @@ process qc_decon_samples {
     stub:
         """
         mkdir -p before_after
-        touch before_after/${ref_plate}_${well_id}_${field}_ch0_cells${n_cells}_before_after.png
+        touch before_after/${well.plate}_${well.well}_${field}_ch0_cells${n_cells}_before_after.png
         """
 }
 
@@ -231,6 +243,8 @@ process qc_render_report {
         path debris_pngs, stageAs: "debris_samples/*"
         path well_qc
         val pipeline_version
+        // md5 of the small user files this task reads (contentHash), only feeds the cache key
+        val user_inputs_md5
     output:
         path "qc_report.html"
     script:
@@ -293,6 +307,8 @@ process qc_well_table {
         path blacklist_file
         path well_index_file
         path registration_manifest
+        // md5 of the small user files this task reads (contentHash), only feeds the cache key
+        val user_inputs_md5
     output:
         path "well_qc.tsv"
     script:

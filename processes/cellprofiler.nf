@@ -20,6 +20,8 @@ process finalize_and_cellprofiler {
         path slope_file
         path bias_file
         path pipeline
+        // md5 of the small user files this task reads (contentHash), only feeds the cache key
+        val user_inputs_md5
 
     output:
         tuple val(well), path("features/${well.relpath}/*"), emit: features
@@ -176,6 +178,8 @@ process cellprofiler {
     input:
         tuple val(well), path(images, stageAs: "input_images/*"), path(masks, stageAs: "input_masks/*")
         path pipeline
+        // md5 of the small user files this task reads (contentHash), only feeds the cache key
+        val user_inputs_md5
     output:
         tuple val(well), path("features/${well.relpath}/*"), emit: features
     script:

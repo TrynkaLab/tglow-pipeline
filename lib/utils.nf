@@ -48,6 +48,16 @@ def pathFingerprint(List paths) {
     return paths.collect { p -> "${p}:${p.lastModified()}" }.sort().join("\n").md5()
 }
 
+// md5 of the contents of small user-supplied files (null/missing entries allowed, e.g. unset
+// params or NO_X sentinels), passed as a val input. Under cache 'lenient' Nextflow only hashes
+// path+size, so an edit that keeps the size (0.5 -> 0.6) would otherwise not trigger a rerun
+def contentHash(List paths) {
+    return paths.findAll { p -> p != null }.collect { p ->
+        def f = file(p.toString())
+        "${f}:${f.exists() ? f.text.md5() : 'none'}"
+    }.join("\n").md5()
+}
+
 // Parse the manfiest and extract what things should get flatfields
 def parseManifestFlatfields(String rn_manifest) {
     //def csvFile = new File(params.rn_manifest)

@@ -65,6 +65,8 @@ process calculate_scaling_factors {
         path plate_dirs, stageAs: "measurements/*"
         path channel_map
         path controls
+        // md5 of the small user files this task reads (contentHash), only feeds the cache key
+        val user_inputs_md5
     output:
         path "scaling_factors.txt", emit: scaling_factors
         path "sigmoid_bias.txt", emit: scaling_bias
@@ -143,6 +145,8 @@ process consensus_scaling_factors {
         // scale_factor, so pooling never invalidates it.
         path sigmoid_bias, stageAs: "in_sigmoid_bias.txt"
         path sigmoid_slope, stageAs: "in_sigmoid_slope.txt"
+        // md5 of the small user files this task reads (contentHash), only feeds the cache key
+        val user_inputs_md5
     output:
         path "scaling_factors.txt", emit: scaling_factors
         path "scaling_index.tsv", emit: scaling_index

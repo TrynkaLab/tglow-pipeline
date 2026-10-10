@@ -5,7 +5,7 @@ include { measure_intensity; stage_as_plate; stage_as_plate as stage_cellcrops_a
 include { update_channel_map; consensus_scaling_factors } from '../processes/scaling.nf'
 include { index_images as index_unscaled; index_images as index_scaled } from '../processes/staging.nf'
 include { estimate_scaling_factors } from './scaling_factors.nf'
-include { asBoolean; groupMeasurementsByPlate; collectPlateDirs } from '../lib/utils.nf'
+include { asBoolean; groupMeasurementsByPlate; collectPlateDirs; contentHash } from '../lib/utils.nf'
 
 // A path-type process output emitted via a glob (e.g. path("*.tiff")) comes through as a
 // bare Path when exactly one file matches, and only as a List when more than one file
@@ -37,6 +37,15 @@ def buildPlateFingerprint(processed_output) {
         .groupTuple(by: 0)
         .map{ row -> tuple(row[0], row[1].sort()) }
         .multiMap{ row -> plate: row[0]; fingerprint: row[1] }
+}
+
+// (plate, sorted [row, col] wells) from a finalize/rescale processed_output channel, for
+// index_images. groupTuple collects in completion order, so sort for a stable -resume
+def buildPlateWells(processed_output) {
+    return processed_output
+        .map{ row -> tuple(row[0].plate, [row[0].row, row[0].col]) }
+        .groupTuple(by: 0)
+        .map{ plate, wells -> tuple(plate, wells.unique().sort{ a, b -> a[0] <=> b[0] ?: a[1].toInteger() <=> b[1].toInteger() }) }
 }
 
 // Finalizes and caches images for feature extraction (rn_cache_images).
@@ -94,32 +103,29 @@ workflow finalize_images {
             finalize_bias_in    = Channel.value(file("NO_BIAS"))
         }
 
+        // Manual scaling files are user-supplied, so hash their contents (see contentHash)
+        scaling_inputs_md5 = contentHash([sc_manualscale, sc_scale_slope, sc_scale_bias])
+
         finalize_out = finalize(finalize_in,
                     flatfield_out,
                     finalize_scaling_in,
                     finalize_slope_in,
-                    finalize_bias_in)
+                    finalize_bias_in,
+                    scaling_inputs_md5)
 
         finalize_subdir = sc_scale_in_finalize ? "scaled" : "unscaled"
 
         // Index whatever finalize actually produced (index_unscaled despite the name -
         // when sc_scale_in_finalize writes directly to `scaled`, this call indexes that
         // instead; it's just the alias used for "whatever finalize wrote" since a process
-        // can only be invoked once per workflow scope)
-        //
-        // previous_completed carries a per-plate content fingerprint (see
-        // buildPlateFingerprint above) instead of a throwaway barrier value - it blocks
-        // until every well has finalized, same as before, but the actual value now
-        // reflects whether that plate's images genuinely changed, so this only reruns
-        // when it needs to instead of on nearly every run (or, worse, never noticing a
-        // real change - see buildPlateFingerprint's comment for why).
-        finalize_fp = buildPlateFingerprint(finalize_out.processed_output)
+        // can only be invoked once per workflow scope). The manifest is built from the wells
+        // finalize emitted, see index_images
         if (finalize_subdir != "unscaled" || asBoolean(sc_publish_unscaled)) {
-            index_unscaled(finalize_fp.fingerprint,
-                            "rr__processed_images/${finalize_subdir}",
-                            file(rn_publish_dir + "/rr__processed_images/${finalize_subdir}"),
-                            finalize_fp.plate)
+            index_unscaled("rr__processed_images/${finalize_subdir}", buildPlateWells(finalize_out.processed_output))
         }
+
+        // Per-plate content fingerprint of finalize's output, feeding calculate_scaling_factors below
+        finalize_fp = buildPlateFingerprint(finalize_out.processed_output)
 
         // Resolve the (optional) channel_map's cycle/original-channel numbering into
         // final indices before measuring - measure_intensity needs --intensity-mask/
@@ -233,7 +239,8 @@ workflow finalize_images {
                         scaling_index_file,
                         reference_indices,
                         bias_file,
-                        slope_file
+                        slope_file,
+                        contentHash(sc_reference_scaling_index.toString().split(',').collect{ r -> r.trim() })
                     )
 
                     scaling_file = consensus_out.scaling_factors
@@ -261,17 +268,11 @@ workflow finalize_images {
                 images_out = finalize_out.processed_output
             } else {
                 // Rescale the existing cached processed images
-                rescale_out = rescale(finalize_out.processed_output, scaling_file, slope_file, bias_file)
+                rescale_out = rescale(finalize_out.processed_output, scaling_file, slope_file, bias_file, scaling_inputs_md5)
 
                 // rescale always writes to rr__processed_images/scaled - index it separately
-                // from the unscaled output indexed above. See buildPlateFingerprint above
-                // for why previous_completed carries a content fingerprint instead of a
-                // throwaway barrier value.
-                rescale_fp = buildPlateFingerprint(rescale_out.processed_output)
-                index_scaled(rescale_fp.fingerprint,
-                                "rr__processed_images/scaled",
-                                file(rn_publish_dir + "/rr__processed_images/scaled"),
-                                rescale_fp.plate)
+                // from the unscaled output indexed above
+                index_scaled("rr__processed_images/scaled", buildPlateWells(rescale_out.processed_output))
 
                 images_out = rescale_out.processed_output
             }

@@ -1,6 +1,7 @@
 #!/usr/bin/env nextflow
 
 include { calculate_scaling_factors } from '../processes/scaling.nf'
+include { contentHash } from '../lib/utils.nf'
 
 
 workflow estimate_scaling_factors {
@@ -60,7 +61,8 @@ workflow estimate_scaling_factors {
                 images_ready,
                 plate_dirs,
                 sc_channel_map,
-                Channel.value(file(sc_control_list ?: "NO_CONTROLS"))
+                Channel.value(file(sc_control_list ?: "NO_CONTROLS")),
+                contentHash([sc_control_list])
             )
 
             // No .first() on these: every input to calculate_scaling_factors is a value
