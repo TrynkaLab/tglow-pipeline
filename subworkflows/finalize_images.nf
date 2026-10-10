@@ -1,7 +1,7 @@
 #!/usr/bin/env nextflow
 
 include { finalize; rescale; index_cellcrops; index_cellcrops_csv; cellcrops } from '../processes/finalize.nf'
-include { measure_intensity; stage_as_plate } from '../processes/intensity.nf'
+include { measure_intensity; stage_as_plate; stage_as_plate as stage_cellcrops_as_plate } from '../processes/intensity.nf'
 include { update_channel_map; consensus_scaling_factors } from '../processes/scaling.nf'
 include { index_images as index_unscaled; index_images as index_scaled } from '../processes/staging.nf'
 include { estimate_scaling_factors } from './scaling_factors.nf'
@@ -37,19 +37,6 @@ def buildPlateFingerprint(processed_output) {
         .groupTuple(by: 0)
         .map{ row -> tuple(row[0], row[1].sort()) }
         .multiMap{ row -> plate: row[0]; fingerprint: row[1] }
-}
-
-// Same idea as buildPlateFingerprint, but index_cellcrops aggregates every well across
-// every plate into a single output (no per-plate parameter to key off), so there's just
-// one fingerprint for the whole run instead of one per plate. .collect() plays the same
-// role groupTuple did above: it doesn't emit until the source channel fully closes (same
-// "wait for every well" barrier timing as the .last() it replaces), but the payload is a
-// deterministic, sorted list of well/mtime pairs instead of an arbitrary last-completed item.
-def buildCellcropsFingerprint(h5_out) {
-    return h5_out
-        .map{ row -> "${row[0].key}:${wellOutputDir(row[1]).lastModified()}" }
-        .collect()
-        .map{ entries -> entries.sort() }
 }
 
 // Finalizes and caches images for feature extraction (rn_cache_images).
@@ -366,10 +353,11 @@ workflow finalize_images {
             // Create cellcrops
             cellcrop_out = cellcrops(cellcrop_in)
 
-            // Index cellcrops - see buildCellcropsFingerprint above for why this isn't
-            // cellcrop_out.h5.last() (an arbitrary last-completed well, order-unstable
-            // and blind to in-place content changes several directories deep)
-            index_cellcrops(buildCellcropsFingerprint(cellcrop_out.h5), file(rn_publish_dir + "/rr__cellcrops"))
+            // Index cellcrops. The per-well parquet files aren't published, so stage them from
+            // the channel - grouped into one dir per plate first (same as the measurements above),
+            // so index_cellcrops stages one dir per plate rather than one file per well
+            cellcrop_plates = stage_cellcrops_as_plate(groupMeasurementsByPlate(cellcrop_out.index))
+            index_cellcrops(collectPlateDirs(cellcrop_plates))
         }
 
     emit:

@@ -277,19 +277,22 @@ process index_cellcrops {
     publishDir "$params.rn_publish_dir/rr__cellcrops"
 
     input:
-        val previous_completed
-        path input, stageAs: "input_cellcrops"
+        // One stage_as_plate dir per plate (<plate>/input*/<well>.parquet)
+        path plate_dirs, stageAs: "input_cellcrops/*"
     output:
         path "cellcrop_index.parquet"
     script:
     """
     python3 <<'PYEOF'
 import glob
+import sys
 
 import pandas as pd
 
 paths = sorted(glob.glob("input_cellcrops/**/*.parquet", recursive=True))
-df = pd.concat((pd.read_parquet(p) for p in paths), ignore_index=True) if paths else pd.DataFrame()
+if not paths:
+    sys.exit("No per-well cellcrop parquet files were staged")
+df = pd.concat((pd.read_parquet(p) for p in paths), ignore_index=True)
 df.to_parquet("cellcrop_index.parquet", compression='zstd')
 PYEOF
     """

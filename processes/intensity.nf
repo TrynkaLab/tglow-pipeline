@@ -56,8 +56,9 @@ process stage_as_plate {
     label "tiny"
 
     input:
-        // Every well contributes an identically-named object_features.parquet/
-        // image_features.parquet - measure_intensity's own well.relpath nesting
+        // Every well contributes identically-named files (e.g. measure_intensity's
+        // object_features.parquet/image_features.parquet, or cellcrops' <well>.parquet,
+        // which repeats across plates) - the producing process's own well.relpath nesting
         // doesn't survive re-staging here (only the basename does), so a flat
         // "measurements_in/*" pattern collides the moment a plate has >1 well.
         // "input*/*" gives each well's pair its own numbered subdirectory instead.
