@@ -5,12 +5,15 @@
 // and measure_intensity actually need - see update_channel_map.py.
 process update_channel_map {
     label "tiny"
+    // cache 'deep' is set in conf/processes.config (withName, so a profile's generic
+    // process.cache can't override it) - channel_indices is whichever well's copy arrived
+    // first, so its path changes between runs even when the contents don't
 
     conda params.rn_conda_env
     container params.rn_container
 
     publishDir "$params.rn_publish_dir/rr__scaling/config"
-    
+
     input:
         path channel_map
         // One channel_indices.tsv per independent reference-plate group - all

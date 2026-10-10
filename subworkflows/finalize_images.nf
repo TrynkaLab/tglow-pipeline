@@ -151,6 +151,11 @@ workflow finalize_images {
         // for every well to finish (same one-time-global-config cost calculate_scaling_factors'
         // own inputs already pay), but update_channel_map needs every group up front to
         // validate they all resolve to the same --ref-nucl-channel/--qry-nucl-channel set.
+        //
+        // Which well's copy wins depends on arrival order, so its path differs between runs -
+        // update_channel_map uses cache 'deep' to hash contents instead (identical within a
+        // group). The list is sorted by ref_plate because the hash is also order sensitive,
+        // otherwise multiple groups arriving in a different order would still break -resume.
         def seenRefPlates = [] as Set
         channel_indices_files = finalize_out.channel_indices
             .map { path -> tuple(file(path).readLines()[1].split('\t')[0], path) }
@@ -159,8 +164,8 @@ workflow finalize_images {
                 seenRefPlates << refPlate
                 return true
             }
-            .map { refPlate, path -> path }
-            .collect()
+            .toSortedList { a, b -> a[0] <=> b[0] }
+            .map { rows -> rows.collect { it[1] } }
 
         update_channel_map(
             Channel.value(file(sc_channel_map ?: "NO_CHANNEL_MAP")),
