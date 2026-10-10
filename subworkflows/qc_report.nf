@@ -2,6 +2,7 @@
 
 include { stage_as_plate as qc_stage_as_plate } from '../processes/intensity.nf'
 include { qc_select_decon_samples; qc_decon_samples; qc_select_debris_samples; qc_debris_samples; qc_render_report; qc_well_table } from '../processes/qc.nf'
+include { groupMeasurementsByPlate; collectPlateDirs } from '../lib/utils.nf'
 
 // Builds the self-contained QC report (params.qc_run). Tab 1 (general QC) is always
 // produced from measure_intensity's output (guaranteed present - qc_run requires
@@ -40,13 +41,8 @@ workflow qc_report {
         // sc_autoscale, aliased since a process can only be invoked once per
         // workflow scope)
         //------------------------------------------------------------------------
-        plate_measurements = qc_stage_as_plate(
-            measurements
-                .map { well, files -> tuple(well.plate, files) }
-                .groupTuple(by: 0)
-                .map { plate, files -> tuple(plate, files.flatten()) }
-        )
-        measurements_dir = plate_measurements.map { plate, dir -> dir }.collect()
+        plate_measurements = qc_stage_as_plate(groupMeasurementsByPlate(measurements))
+        measurements_dir = collectPlateDirs(plate_measurements)
 
         //------------------------------------------------------------------------
         // Tab 2: registration sample images

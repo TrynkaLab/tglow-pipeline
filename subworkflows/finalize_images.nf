@@ -5,7 +5,7 @@ include { measure_intensity; stage_as_plate } from '../processes/intensity.nf'
 include { update_channel_map; consensus_scaling_factors } from '../processes/scaling.nf'
 include { index_images as index_unscaled; index_images as index_scaled } from '../processes/staging.nf'
 include { estimate_scaling_factors } from './scaling_factors.nf'
-include { asBoolean } from '../lib/utils.nf'
+include { asBoolean; groupMeasurementsByPlate; collectPlateDirs } from '../lib/utils.nf'
 
 // A path-type process output emitted via a glob (e.g. path("*.tiff")) comes through as a
 // bare Path when exactly one file matches, and only as a List when more than one file
@@ -209,19 +209,11 @@ workflow finalize_images {
                 // Auto scaling: aggregate per-well parquet output into one directory per
                 // plate before handing off to calculate_scaling_factors, so Nextflow
                 // doesn't have to stage a well-level filelist that can run into the
-                // thousands of files for a large plate
-                plate_measurements = stage_as_plate(
-                    measure_intensity.out.measurements
-                        .map{row -> tuple(row[0].plate, row[1])}
-                        .groupTuple(by: 0)
-                        // groupTuple collects each well's [image, object] parquet pair into
-                        // its own nested list - flatten so stage_as_plate's path input sees
-                        // one flat filelist per plate, not a list-of-lists
-                        .map{row -> tuple(row[0], row[1].flatten())}
-                )
+                // thousands of files for a large plate. Both helpers sort, so -resume is stable
+                plate_measurements = stage_as_plate(groupMeasurementsByPlate(measure_intensity.out.measurements))
 
                 // estimate_scaling_factors/calculate_scaling_factors runs once globally
-                // (it aggregates every plate via plate_measurements...collect() below),
+                // (it aggregates every plate via collectPlateDirs below),
                 // not once per plate like index_unscaled - so finalize_fp.fingerprint
                 // (one emission per plate) needs collapsing into a single deterministic
                 // value first, reusing the same per-well fingerprints computed above.
@@ -229,7 +221,7 @@ workflow finalize_images {
                     
                 estimate_scaling_factors(
                     finalize_fp_global,
-                    plate_measurements.map{row -> row[1]}.collect(),
+                    collectPlateDirs(plate_measurements),
                     sc_autoscale,
                     sc_manualscale,
                     sc_scale_slope,

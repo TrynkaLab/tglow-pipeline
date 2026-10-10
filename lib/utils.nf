@@ -9,6 +9,27 @@ def asBoolean(value) {
     return (value instanceof String) ? value.toBoolean() : !!value
 }
 
+// Group measure_intensity's tuple(well, [parquet files]) output into one tuple(plate, files)
+// per plate for stage_as_plate. groupTuple collects wells in task completion order and
+// Nextflow's hash of a list input is order sensitive, so the files are sorted by path -
+// otherwise stage_as_plate, and everything downstream, reruns on -resume
+def groupMeasurementsByPlate(measurements) {
+    return measurements
+        .map { well, files -> tuple(well.plate, files) }
+        .groupTuple(by: 0)
+        // flatten each well's [image, object] pair into one flat filelist
+        .map { plate, files -> tuple(plate, files.flatten().sort { it.toString() }) }
+}
+
+// Collect stage_as_plate's tuple(plate, dir) output into a single list of dirs, sorted by
+// plate for the same -resume reason as groupMeasurementsByPlate. collect (rather than
+// toSortedList) so nothing is emitted when there are no plates, same as a bare collect()
+def collectPlateDirs(plate_dirs) {
+    return plate_dirs
+        .collect(flat: false)
+        .map { rows -> rows.sort(false) { it[0] }.collect { it[1] } }
+}
+
 // Parse the manfiest and extract what things should get flatfields
 def parseManifestFlatfields(String rn_manifest) {
     //def csvFile = new File(params.rn_manifest)
