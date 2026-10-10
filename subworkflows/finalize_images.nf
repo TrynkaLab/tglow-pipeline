@@ -323,20 +323,27 @@ workflow finalize_images {
                 .flatMap {row ->
                     def result = []
 
-                    // Add the ref plate
-                    result <<  tuple(row.ref_plate + ":" + row.ref_channel, groupKey(row.ref_plate, row.qry_channels.size()+1), row.ref_channel, null, null)
+                    // Add the ref plate (order -1, dropped below as it's not a qry)
+                    result <<  tuple(row.ref_plate + ":" + row.ref_channel, groupKey(row.ref_plate, row.qry_channels.size()+1), row.ref_channel, null, null, -1)
 
-                    // Add the query plates
+                    // Add the query plates, with their manifest position as the order
                     row.qry_plates.eachWithIndex{
                         val, idx ->
-                        result <<  tuple(val + ":" + row.qry_channels[idx], groupKey(row.ref_plate, row.qry_channels.size()+1), row.ref_channel, val, row.qry_channels[idx])
+                        result <<  tuple(val + ":" + row.qry_channels[idx], groupKey(row.ref_plate, row.qry_channels.size()+1), row.ref_channel, val, row.qry_channels[idx], idx)
                     }
                     return result
                 }
                 .combine(channel_map, by: 0)
-                .map{ row -> tuple(row[1], row[2], row[3], row[5]) }
+                // groupKey, ref channel, qry plate, registered channel, order
+                .map{ row -> tuple(row[1], row[2], row[3], row[6], row[5]) }
                 .groupTuple(by: 0)
-                .map{ row -> RegistrationRecord.fromVars(row[0].getGroupTarget(), row[1][0], row[2].findAll(), row[3].findAll{ idx -> row[2][row[3].indexOf(idx)] != null}) } // findall removes the null (refplates) so they are not treated as qry
+                // groupTuple collects in channel_map arrival order, and the record is a val input to
+                // cellcrops, so put the qry plates back in manifest order or every cellcrops task
+                // reruns on -resume. Pairing plate and channel before sorting keeps them matched
+                .map{ row ->
+                    def qry = [row[2], row[3], row[4]].transpose().findAll{ q -> q[0] != null }.sort{ q -> q[2] }
+                    RegistrationRecord.fromVars(row[0].getGroupTarget(), row[1][0], qry.collect{ q -> q[0] }, qry.collect{ q -> q[1] })
+                }
 
                 // Create the cellcrop input channel with the updated registration record that has the registered channel indices to correlate
                 cellcrop_in = finalize_images_and_masks

@@ -109,10 +109,13 @@ workflow flatfield_estimation {
             )
             }.collect().map{it.sort().join(" ")}
             
-            // Combine into a single channel with files tuple, and plate=file string
+            // Combine into a single channel with files tuple, and plate=file string. The files
+            // are sorted for the same reason as the string above - they're a path input to
+            // finalize, and a list input's hash is order sensitive
             flatfield_out_final = flatfield_out
             .map{row -> file(row[5])}
             .collect()
+            .map{ files -> files.sort(false){ f -> f.toString() } }
             .concat(flatfield_out_string)
             .toList()
             .map({ files, string -> tuple(files, string) })

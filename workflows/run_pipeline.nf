@@ -309,7 +309,8 @@ workflow run_pipeline {
                     .combine(plate_well_counts, by: 0)
                     .map { plate, zip, count -> tuple(groupKey(plate, count), zip) }
                     .groupTuple(by: 0)
-                    .map { key, zips -> tuple(key.getGroupTarget(), zips) }
+                    // groupTuple collects in completion order, sort so concat_cellprofiler's hash is stable on -resume
+                    .map { key, zips -> tuple(key.getGroupTarget(), zips.flatten().sort(false){ z -> z.toString() }) }
                     .combine(plate_index_map)
                     .map { plate, zips, idx -> tuple(plate, idx[plate], zips) }
 
