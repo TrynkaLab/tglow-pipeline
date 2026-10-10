@@ -55,7 +55,6 @@ workflow finalize_images {
 
     take:
         finalize_in
-        image_dir_file
         flatfield_out
         manifest_registration
         sc_scale_in_finalize
@@ -96,7 +95,6 @@ workflow finalize_images {
         }
 
         finalize_out = finalize(finalize_in,
-                    image_dir_file,
                     flatfield_out,
                     finalize_scaling_in,
                     finalize_slope_in,

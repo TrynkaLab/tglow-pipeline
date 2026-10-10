@@ -14,8 +14,7 @@ process finalize_and_cellprofiler {
     scratch params.rn_scratch
 
     input:
-        tuple val(key), val(well), val(manifest), path(cell_masks, stageAs: "cell_masks/*"), path(nucl_masks, stageAs: "nucl_masks/*"), val(decon_plates), val(merge_plates), path(registration, stageAs:"registration_tmp/*")
-        path images, stageAs: "input_images"
+        tuple val(key), val(well), val(manifest), path(cell_masks, stageAs: "cell_masks/*"), path(nucl_masks, stageAs: "nucl_masks/*"), val(decon_plates), val(merge_plates), path(registration, stageAs:"registration_tmp/*"), path(well_dirs, stageAs: "well_dirs/cycle?/*"), val(input_fingerprint)
         tuple path(basicpy_files), val(basicpy_string)
         path scaling_file
         path slope_file
@@ -37,6 +36,13 @@ process finalize_and_cellprofiler {
             cmd += "ln -s \$(pwd)/nucl_masks/* ./masks/${well.relpath}/"
         }
         
+        // Rebuild the <plate>/<row>/<col> layout the reader expects from this well's per-cycle
+        // dirs - cycle<i> follows wellToPath's order (ref plate, then merge plates). The
+        // input_fingerprint val is not used here, it only feeds the cache key
+        cmd += ([well.plate] + (merge_plates ?: [])).withIndex().collect{ plate, i ->
+            "\nmkdir -p input_images/${plate}/${well.row}\nln -s \$(pwd)/well_dirs/cycle${i + 1}/${well.col} input_images/${plate}/${well.row}/${well.col}\n"
+        }.join("")
+
         // Stage the registration 
         cmd += 
         """

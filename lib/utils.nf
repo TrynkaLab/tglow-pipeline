@@ -30,6 +30,24 @@ def collectPlateDirs(plate_dirs) {
         .map { rows -> rows.sort(false) { it[0] }.collect { it[1] } }
 }
 
+// The per-well image dirs finalize reads, one per cycle: the ref plate first, then the
+// merge plates in manifest order. finalize/finalize_and_cellprofiler stage these as
+// well_dirs/cycle<i>/ and map cycle<i> back to its plate by this same order
+def wellToPath(String imageDir, Map well, List mergePlates) {
+    return ([well.plate] + (mergePlates ?: [])).collect { plate -> file("${imageDir}/${plate}/${well.row}/${well.col}") }
+}
+
+// Short, order-independent fingerprint of a set of paths, passed as a val input so the task
+// reruns when any of them is regenerated. Needed even for staged paths: under cache 'lenient'
+// (lsf profiles) Nextflow only hashes path+size, and a regenerated storeDir dir (or a
+// same-sized mask) keeps both. One stat per path - a storeDir output is moved (renamed, which
+// keeps the mtime) into place after being written and nothing writes into it afterwards, so
+// this is stable across resumes; worst case a lagging mtime on a fresh lustre write reruns
+// that one well once
+def pathFingerprint(List paths) {
+    return paths.collect { p -> "${p}:${p.lastModified()}" }.sort().join("\n").md5()
+}
+
 // Parse the manfiest and extract what things should get flatfields
 def parseManifestFlatfields(String rn_manifest) {
     //def csvFile = new File(params.rn_manifest)

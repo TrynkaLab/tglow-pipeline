@@ -2,7 +2,7 @@
 include { validateParameters } from 'plugin/nf-schema'
 
 // Processes
-include { asBoolean } from '../lib/utils.nf'
+include { asBoolean; wellToPath; pathFingerprint } from '../lib/utils.nf'
 include  { checkParamsMain } from '../lib/checks.nf'
 include { deconvolute } from '../processes/decon.nf'
 include { register } from '../processes/registration.nf'
@@ -211,6 +211,16 @@ workflow run_pipeline {
                     file('NO_REGISTRATION')   // registration path
                 )}                
             }
+
+            // Append this well's own image dirs (one per cycle) and a fingerprint of everything
+            // finalize reads for it. Staging per-well dirs rather than the whole image/decon dir
+            // keeps the cache key independent of other wells and plates being added, and the
+            // fingerprint catches a regenerated storeDir input that the path hash alone misses
+            finalize_in = finalize_in.map{ row ->
+                def well_dirs = wellToPath(image_dir_file.toString(), row[1], row[6])
+                def registration = (row[7].fileName.name == "NO_REGISTRATION") ? [] : [row[7]]
+                row + [well_dirs, pathFingerprint(well_dirs + [row[3]].flatten() + [row[4]].flatten() + registration)]
+            }
         }
         
 
@@ -222,7 +232,6 @@ workflow run_pipeline {
             // sc_scale_in_finalize, resolved directly from sc_manualscale) - handled
             // internally by finalize_images, since it now depends on finalize's own output.
             finalize_images(finalize_in,
-                        image_dir_file,
                         flatfield_out,
                         manifest_registration,
                         params.sc_scale_in_finalize,
@@ -282,7 +291,6 @@ workflow run_pipeline {
             } else if (params.cpr_run) {
                 // This does not cache images
                 cellprofiler_out = finalize_and_cellprofiler(finalize_in,
-                                                            image_dir_file,
                                                             flatfield_out,
                                                             scaling_file,
                                                             slope_file,
