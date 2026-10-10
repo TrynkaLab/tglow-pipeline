@@ -105,7 +105,7 @@ workflow flatfield_estimation {
             // hashed verbatim) is deterministic across runs instead of invalidating every
             // well's finalize task whenever the completion order differs.
             flatfield_out_string = flatfield_out.map{ row -> (
-                row[2] + "_ch" + row[4] + "=" + ((row[5] instanceof List) ? row[5].findAll{!it.fileName.name.startsWith("global_refplate").fileName}[0] : row[5].fileName)
+                row[2] + "_ch" + row[4] + "=" + ((row[5] instanceof List) ? row[5].findAll{ f -> !f.fileName.name.startsWith("global_refplate") }[0].fileName : row[5].fileName)
             )
             }.collect().map{it.sort().join(" ")}
             
