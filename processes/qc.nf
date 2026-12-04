@@ -45,6 +45,11 @@ process qc_select_decon_samples {
 // The (well, field) pairs come from qc_select_decon_samples (the most cell-dense
 // fields), so the field is staged explicitly rather than always taking field 1, and
 // n_cells is carried through purely for the output filenames/titles.
+//
+// A dummy (empty or dangling) raw/decon image dir is tolerated: that side is simply not
+// staged and is rendered as a blank panel, rather than failing the task. A QC sample
+// image is not worth taking a whole run down for, and the raw images in particular are
+// routinely not kept around by the time the report is built - see the script block.
 process qc_decon_samples {
     label params.sc_label
 
@@ -80,25 +85,44 @@ process qc_decon_samples {
         ${link_cmd}
         mkdir -p before after before_after
 
-        stage_cellprofiler.py \
-        --input ./raw_images \
-        --output ./before \
-        --output_format OME_TIFF \
-        --well ${well_id} \
-        --plate ${ref_plate} \
-        --fields ${field} \
-        ${merge_flag} \
-        ${registration_flag}
+        # Either side can be staged as a dummy image dir: wellToPath builds the raw/decon
+        # paths unconditionally, and Nextflow stages a path that doesn't exist as a dangling
+        # symlink rather than failing. The usual cause is the pre-decon images not being kept
+        # for the run (rn_image_dir then holds only the per-plate manifest.tsv), which used to
+        # take the whole pipeline down here - stage_cellprofiler.py indexes 0 wells and
+        # ProcessedImageProvider.build_channel_index raises KeyError on plates[0].
+        #
+        # So only stage a side that actually has image files behind it, and leave its output
+        # dir empty otherwise. make_decon_before_after.py renders a blank panel for an empty
+        # side, so Tab 4 still gets its PNGs (blank where there is nothing to show) instead of
+        # a QC sample image failing the run.
+        if [ -n "\$(find -L ./raw_images -type f -print -quit 2>/dev/null)" ]; then
+            stage_cellprofiler.py \
+            --input ./raw_images \
+            --output ./before \
+            --output_format OME_TIFF \
+            --well ${well_id} \
+            --plate ${ref_plate} \
+            --fields ${field} \
+            ${merge_flag} \
+            ${registration_flag}
+        else
+            echo "qc_decon_samples: no images staged under ./raw_images - the 'before' panel will be blank" >&2
+        fi
 
-        stage_cellprofiler.py \
-        --input ./decon_images \
-        --output ./after \
-        --output_format OME_TIFF \
-        --well ${well_id} \
-        --plate ${ref_plate} \
-        --fields ${field} \
-        ${merge_flag} \
-        ${registration_flag}
+        if [ -n "\$(find -L ./decon_images -type f -print -quit 2>/dev/null)" ]; then
+            stage_cellprofiler.py \
+            --input ./decon_images \
+            --output ./after \
+            --output_format OME_TIFF \
+            --well ${well_id} \
+            --plate ${ref_plate} \
+            --fields ${field} \
+            ${merge_flag} \
+            ${registration_flag}
+        else
+            echo "qc_decon_samples: no images staged under ./decon_images - the 'after' panel will be blank" >&2
+        fi
 
         make_decon_before_after.py \
         --before ./before \

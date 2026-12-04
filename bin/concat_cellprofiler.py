@@ -31,6 +31,12 @@ logging.basicConfig(format='%(asctime)s %(message)s')
 log = logging.getLogger(__name__)
 log.setLevel(logging.DEBUG)
 
+# Smallest number of parent keys a child object must have before "none of them
+# matched a cell" is treated as a malformed key rather than a coincidence. A
+# child pointing at a cell that is not in _cell.txt is routine, so on a handful
+# of rows every key can be an orphan by chance; on thousands it cannot.
+MIN_KEYS_FOR_UNMATCHED_CHECK = 10
+
 
 def find_well_zips(input_dir, plate):
     """Every <plate>_<well>.zip in input_dir, sorted by filename (== sorted by well)."""
@@ -76,6 +82,20 @@ def format_id(v):
     if isinstance(v, float) and v.is_integer():
         return str(int(v))
     return str(v)
+
+
+def id_key(img, obj):
+    """Build a '<ImageNumber>_<ObjectNumber>' join key from two id columns.
+
+    Both sides of the parent/child merge must format ids identically. A bare
+    .astype(str) does not: pandas promotes an id column to float64 as soon as it
+    holds a single NaN (e.g. a MaskObjects 'Retain' object with no pixels, which
+    RelateObjects cannot give a parent), after which every value stringifies as
+    '3.0' instead of '3' and the merge silently matches nothing for that well.
+    Dropping the NaN rows beforehand does not restore the int dtype, so the
+    formatting has to be NaN-proof rather than the column.
+    """
+    return img.map(format_id) + "_" + obj.map(format_id)
 
 
 def add_global_ids(df, fileset_id):
@@ -128,7 +148,7 @@ def merge_child_object(cells, cur, obj, parent_col, merge_strategy, zip_path):
         return cells
 
     cur.columns = [f"{obj}_{c}" for c in cur.columns]
-    child_key = cur[f"{obj}_ImageNumber"].astype(str) + "_" + cur[f"{obj}_{parent_col}"].astype(str)
+    child_key = id_key(cur[f"{obj}_ImageNumber"], cur[f"{obj}_{parent_col}"])
     child_key.name = "_merge_key"
 
     # Drop per-child object-identifier columns before aggregating - meaningless
@@ -151,6 +171,31 @@ def merge_child_object(cells, cur, obj, parent_col, merge_strategy, zip_path):
     agg = pd.concat(parts, axis=1) if parts else pd.DataFrame(index=grouped.size().index)
     agg[f"{obj}_QC_Object_Count"] = grouped.size()
     agg.index.name = "_merge_key"
+
+    # A how="left" merge that matches nothing is indistinguishable downstream
+    # from cells that genuinely have no child of this type - both are NA - so it
+    # has to be caught here, while both sides of the join are still in scope.
+    # Individual unmatched child keys are routine and not checked; every key
+    # failing to match means the keys are malformed, not that the data is odd.
+    # The float64 id promotion that id_key() guards against produces exactly
+    # this, and did so silently for 11 of 20 wells in MUNCHKIN pipeline_v2.
+    matched = int(agg.index.isin(cells["_merge_key"]).sum())
+
+    if matched == 0 and len(agg) >= MIN_KEYS_FOR_UNMATCHED_CHECK:
+        parent_dtype = cur[f"{obj}_{parent_col}"].dtype
+        cell_dtype = cells["cell_ObjectNumber"].dtype
+        raise ValueError(
+            f"{zip_path}: child object '{obj}' - none of its {len(agg)} parent keys matched a "
+            f"cell, so the merge would set every {obj}_* feature to NA for all {len(cells)} "
+            f"cells in this well.\n"
+            f"  child keys: {agg.index[:3].tolist()}  "
+            f"(dtype of {obj}_{parent_col}: {parent_dtype})\n"
+            f"  cell keys:  {cells['_merge_key'].head(3).tolist()}  "
+            f"(dtype of cell_ObjectNumber: {cell_dtype})\n"
+            f"  If those dtypes differ, that is the cause: a float id formats as '3.0' rather "
+            f"than '3'. pandas promotes an id column to float as soon as it holds one NaN, and "
+            f"dropping the NaN rows does not demote it. See id_key()."
+        )
 
     return cells.merge(agg.reset_index(), how="left", on="_merge_key")
 
@@ -187,7 +232,7 @@ def process_well(zip_path, plate, well, plate_id, parent_col, child_pattern, mer
             return None, None
 
         cells.columns = [f"cell_{c}" for c in cells.columns]
-        cells["_merge_key"] = cells["cell_ImageNumber"].astype(str) + "_" + cells["cell_ObjectNumber"].astype(str)
+        cells["_merge_key"] = id_key(cells["cell_ImageNumber"], cells["cell_ObjectNumber"])
 
         for obj, member in sorted(child_members.items()):
             cur = read_member(zf, member)
