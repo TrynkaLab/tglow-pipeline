@@ -3,9 +3,6 @@
 include { parseManifestFlatfields } from '../lib/utils.nf'
 include { estimate_flatfield; stage_global_flatfield } from '../processes/flatfields.nf'
 
-import ManifestRecord
-import RegistrationRecord
-
 workflow flatfield_estimation {
     
     take:
@@ -14,9 +11,9 @@ workflow flatfield_estimation {
         blacklist_file
         rn_manifest
         rn_manifest_registration
-        bp_run
-        bp_channels
-        bp_global_flatfield
+        ff_run
+        ff_channels
+        ff_global_flatfield
         plates
     main:
         //------------------------------------------------------------
@@ -24,7 +21,7 @@ workflow flatfield_estimation {
         //------------------------------------------------------------
         // If there is no global overide on flatfield channels, get them from manifest
         def run_flatfield = false
-        if (bp_channels == null) {
+        if (ff_channels == null) {
             // Manually parse the manifest to also grab the first record which is hard to do with channels
             flatfield_channels = parseManifestFlatfields(rn_manifest)
                         
@@ -38,7 +35,7 @@ workflow flatfield_estimation {
             if (rn_manifest_registration) {                
                 // Create a flat [<plate> <cycle>] channel
                 plate_cycle = manifest_registration
-                .map{row -> [row.ref_plate, *row.qry_plates]}
+                .map{row -> [row.ref_plate] + row.qry_plates}
                 .flatMap { row -> row.withIndex().collect { item, index ->[item, index] }}
                 
 
@@ -51,7 +48,7 @@ workflow flatfield_estimation {
                 // key, cycle, plate, plate(s), channel, index xml
                 flatfield_in_global = per_cycle
                 .combine(manifest.map{row -> tuple(row.plate, row)}, by:0)
-                .flatMap(row -> row[3].bp_channels.collect{channel -> tuple(row[1] + ":" + channel.toString(), row[1], row[2][0], row[2], channel, row[3].index_xml)}) 
+                .flatMap{ row -> row[3].ff_channels.collect{channel -> tuple(row[1] + ":" + channel.toString(), row[1], row[2][0], row[2], channel, row[3].index_xml)} }
                                 
                 // These have already been converted to zero indexed
                 flatfield_in = flatfield_in
@@ -59,7 +56,9 @@ workflow flatfield_estimation {
                 .map{row -> tuple(row[3] + ":" + row[1], row[3], row[0], [row[0]],row[1], row[2])} // key, cycle, plate, plate(s), channel, index xml
                 
             } else {
-                // TODO: this will likely crash
+                // No registration: every plate is cycle 0, so one global model per channel is fit
+                // across all plates. The global channels come from the first manifest row only, so
+                // another plate's ff_channels outside that set gets no flatfield.
                 flatfield_in_global = flatfield_in_global
                 .combine(plates)
                 .map{row -> tuple( "0:" + row[1], 0, row[0], row[3].split(" "), row[1], row[2])} // key, cycle, plates, channel, index_xml
@@ -69,15 +68,15 @@ workflow flatfield_estimation {
                 .map{row -> tuple("0:" + row[1], 0, row[0], row[3].split(" "), row[1], row[2])} // key, cycle, plates, channel, index_xml
             }
         } else {
-            flatfield_in = Channel.from(bp_channels)
+            flatfield_in = Channel.from(ff_channels)
         }
         
-        if (!bp_run) {
+        if (!ff_run) {
             run_flatfield=false
         }
         
         if (run_flatfield) {
-            if (bp_global_flatfield) {
+            if (ff_global_flatfield) {
                 // Runs only one model per plate
                 global_flatfield = estimate_flatfield(flatfield_in_global, file(params.rn_image_dir), blacklist_file).flatfield_out
                 
@@ -100,15 +99,23 @@ workflow flatfield_estimation {
             }
             
             // Concat to plate string format // plate : channel = path
+            // .collect() gathers these in whatever order the parallel per-plate-channel
+            // estimate_flatfield/stage_global_flatfield tasks happen to finish - sort
+            // before joining so the resulting string (passed as a `val` input to finalize,
+            // hashed verbatim) is deterministic across runs instead of invalidating every
+            // well's finalize task whenever the completion order differs.
             flatfield_out_string = flatfield_out.map{ row -> (
-                row[2] + "_ch" + row[4] + "=" + ((row[5] instanceof List) ? row[5].findAll{!it.fileName.name.startsWith("global_refplate").fileName}[0] : row[5].fileName)
+                row[2] + "_ch" + row[4] + "=" + ((row[5] instanceof List) ? row[5].findAll{ f -> !f.fileName.name.startsWith("global_refplate") }[0].fileName : row[5].fileName)
             )
-            }.collect().map{it.join(" ")}
+            }.collect().map{it.sort().join(" ")}
             
-            // Combine into a single channel with files tuple, and plate=file string
+            // Combine into a single channel with files tuple, and plate=file string. The files
+            // are sorted for the same reason as the string above - they're a path input to
+            // finalize, and a list input's hash is order sensitive
             flatfield_out_final = flatfield_out
             .map{row -> file(row[5])}
             .collect()
+            .map{ files -> files.sort(false){ f -> f.toString() } }
             .concat(flatfield_out_string)
             .toList()
             .map({ files, string -> tuple(files, string) })

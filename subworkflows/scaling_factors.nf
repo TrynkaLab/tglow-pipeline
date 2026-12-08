@@ -1,93 +1,93 @@
 #!/usr/bin/env nextflow
 
-include { calculate_scaling_factors; calculate_plate_offsets } from '../processes/scaling.nf'
+include { calculate_scaling_factors } from '../processes/scaling.nf'
+include { contentHash } from '../lib/utils.nf'
 
 
 workflow estimate_scaling_factors {
-    
+
     take:
-        manifest
-        manifest_registration
-        blacklist_file
-        control_file
-        plates
-        manifest_registration_file
-        cellpose_out
-        flatfield_out
-        rn_autoscale
-        rn_manualscale
-        rn_manifest_registration
-        rn_scale_slope
-        rn_scale_bias
+        images_ready
+        plate_dirs
+        sc_autoscale
+        sc_manualscale
+        sc_scale_slope
+        sc_scale_bias
+        sc_control_list
+        sc_channel_map  // a channel emitting the resolved channel_map path (or a NO_CHANNEL_MAP
+                        // sentinel path) - callers are responsible for that resolution, since
+                        // finalize_images.nf needs to route through update_channel_map first.
     main:
-    
+
         // Get scaling string
-        if (rn_manualscale != null) {    
-            scaling_channel = channel.value(file(rn_manualscale))
+        if (sc_manualscale != null) {
+            scaling_channel = Channel.value(file(sc_manualscale))
         } else {
             scaling_channel = Channel.value(file("NO_SCALE"))
         }
-        
+
         // Optional slope for the sigmoid curve
-        if (rn_scale_slope != null) {    
-            slope_channel = channel.value(file(rn_scale_slope))
+        if (sc_scale_slope != null) {
+            slope_channel = Channel.value(file(sc_scale_slope))
         } else {
             slope_channel = Channel.value(file("NO_SLOPE"))
         }
-        
+
         // Optional bias for the sigmoid curve
-        if (rn_scale_bias != null) {    
-            bias_channel = channel.value(file(rn_scale_bias))
+        if (sc_scale_bias != null) {
+            bias_channel = Channel.value(file(sc_scale_bias))
         } else {
             bias_channel = Channel.value(file("NO_BIAS"))
         }
-        
-        
-        // When all deconvelution is done, or all data is staged, calculate the scaling factors
-        // which map the images onto the full dynamic range of the 16 bit uint
-        // Alternatively, if control scaling is provided, wait for cellpose and run the controls.
-        if (rn_autoscale) {
-            // Channel <plate> <mask_channel1 mask_channel2 mask_channelN>
-            scaling_in = manifest.map{
-                row -> tuple(row[0],
-                (row[8][0] == "none") ? "none" : row[8].collect{it -> (row[0] + "=" + (it.toInteger() -1).toString())}.join(" "),
-                null)
-            }
-            
-            // Filter to reference plates only as we want scaling factors to be in final dimension
-            if (rn_manifest_registration != null){
-                scaling_in = scaling_in.combine(manifest_registration, by: 0).map{row -> tuple(row[0], row[1], row[4].split(',').join(" "))}
-            }
-            
-            if (rn_control_list) {
-                // Start only if registration & cellpose is done
-                control_dir = calculate_plate_offsets(
-                    cellpose_out.last(), // ensures this only starts when cellpose is done
-                    scaling_in,
-                    Channel.value(file("${rn_publish_dir}/registration")),
-                    Channel.value(file("${rn_publish_dir}/masks")),
-                    flatfield_out,
-                    blacklist_file,
-                    control_file
-                ).plate_offset
-            } else {
-                control_dir = Channel.value(file('NO_CONTROL_DIR'))
-            }
-            
-            // Final scaling
-            demultiplex_channelstring = scaling_in.map{row -> row[1]}.collect().map({it.unique().join(" ")})
 
-            // Start running only if all the plate offsets have been calculated
-            scaling_channel = calculate_scaling_factors(cellpose_in.last(),
-                blacklist_file,
-                plates,
-                manifest_registration_file,
-                control_dir.collect(), // ensures this only runs when control dir is done
-                demultiplex_channelstring).scaling_factors.first() // Emit the scale factor file as a value channel
-        
+        // scaling_index.tsv (the full per-plate/channel table behind scaling_factors.txt -
+        // used by the QC report's Tab 6) only exists on the autoscale path; manual scaling
+        // never produces it.
+        scaling_index_channel = Channel.value(file("NO_SCALING_INDEX"))
+
+        // Likewise for scaling_warnings.tsv - an empty list means "no warnings panel",
+        // which is the right rendering for a run that never derived factors at all.
+        scaling_warnings_channel = Channel.value([])
+
+        // sigmoid_inputs.tsv (per control image values behind the sigmoid x1/x2, for Tab 6's
+        // density plots) is likewise autoscale-only
+        sigmoid_inputs_channel = Channel.value(file("NO_SIGMOID_INPUTS"))
+
+        // Autoscale derives factors (and sigmoid bias/slope) from the measured intensities.
+        // sc_channel_map/sc_control_list are both optional - when absent, calculate_scaling_factors
+        // (via processes/scaling.nf) falls back to dynamic-range-only scaling from sc_autoscale_q1/q2.
+        if (sc_autoscale) {
+            calc_out = calculate_scaling_factors(
+                images_ready,
+                plate_dirs,
+                sc_channel_map,
+                Channel.value(file(sc_control_list ?: "NO_CONTROLS")),
+                contentHash([sc_control_list])
+            )
+
+            // No .first() on these: every input to calculate_scaling_factors is a value
+            // channel (collect()/Channel.value - see finalize_images.nf's call site), so
+            // its outputs are value channels already and .first() only logged "the
+            // operator `first` is useless...". If any of those inputs ever becomes a
+            // queue channel these need collapsing to a single value again, since they
+            // fan out to every per-well rescale task.
+            scaling_channel = calc_out.scaling_factors
+            scaling_index_channel = calc_out.scaling_index
+            scaling_warnings_channel = calc_out.scaling_warnings
+            sigmoid_inputs_channel = calc_out.sigmoid_inputs
+
+            // Autoscale fits its own sigmoid bias/slope from the control images - use those
+            // unless the user explicitly supplied manual overrides
+            if (sc_scale_slope == null && sc_scale_bias == null) {
+                slope_channel = calc_out.scaling_slope
+                bias_channel = calc_out.scaling_bias
+            }
         }
     emit:
         scaling_file=scaling_channel
         slope_file=slope_channel
         bias_file=bias_channel
+        scaling_index_file=scaling_index_channel
+        scaling_warnings_file=scaling_warnings_channel
+        sigmoid_inputs_file=sigmoid_inputs_channel
 }

@@ -6,8 +6,8 @@ process fetch_raw {
     scratch params.rn_scratch
     label params.st_label
     
-    conda params.tg_conda_env
-    container params.tg_container
+    conda params.rn_conda_env
+    container params.rn_container
     
     storeDir "${params.rn_image_dir}"
 
@@ -40,14 +40,14 @@ process fetch_raw {
 // Prepare a manfiest
 process prepare_manifest {
     label 'tiny_img'
-    conda params.tg_conda_env
-    storeDir "${params.rn_image_dir}/${plate}"
+    conda params.rn_conda_env
+    storeDir { "${params.rn_image_dir}/${plate}" }
     
     input:
         tuple val(plate), val(index_xml)
     output:
         path "manifest.tsv", emit: manifest
-        tuple path("Index.*xml"), path("Index.json"), path("acquisition_info.txt"), emit: metadata
+        tuple val(plate), path("Index.*xml"), path("Index.json"), path("acquisition_info.txt"), emit: metadata
     script:
         cmd =
         """
@@ -62,43 +62,68 @@ process prepare_manifest {
         cmd
     
     stub:
+        // Two real rows rather than an empty file: stage.nf builds well_channel by
+        // splitCsv-ing this manifest, so an empty one leaves the channel empty and
+        // fetch_raw (and the blacklist filter before it) never runs - the stage stub
+        // would report success while covering neither. Columns are well/row/col/plate/
+        // index_xml, headerless, matching stage.nf's own splitCsv header list.
         """
-        touch manifest.tsv
+        printf '%s\\t%s\\t%s\\t%s\\t%s\\n' A1 A 1 '$plate' '$index_xml' > manifest.tsv
+        printf '%s\\t%s\\t%s\\t%s\\t%s\\n' B2 B 2 '$plate' '$index_xml' >> manifest.tsv
         touch Index.json
         touch Index.xml
         touch acquisition_info.txt
-        """    
+        """
 }
 
-// Create a manifest for a dir of images if it does not exist yet
-process index_images {
-    label "normal"
+
+process parse_fieldmatrix {
     
-    conda params.tg_conda_env
-    container params.tg_container
+    label 'normal'
+    conda params.rn_conda_env
+    storeDir { "${params.rn_image_dir}/${plate}" }
     
-    //storeDir "${params.rn_publish_dir}/$input_dir/", saveAs: { filename -> filename.split('/')[-1] }
-    //storeDir "${params.rn_publish_dir}/$input_dir"
-    publishDir "${params.rn_publish_dir}/$input_dir", mode: "copy"
     input:
-        val previous_completed
+        tuple val(plate), path("Index.*xml"), path("Index.json"), path("acquisition_info.txt")
+    output:
+        path "field_matrices/*"
+    script:
+        cmd =
+        """
+        parse_fieldmatrix.py \
+        --file Index.json \
+        --output_prefix ./field_matrices
+        """
+        cmd    
+    stub:
+        """
+        mkdir -p field_matrices
+        touch field_matrices/field_matrix.tsv
+        """    
+    
+}
+
+// Write the well manifest of a plate of published processed images (same rows as
+// index_folder.py). Built from the wells the producing process emitted rather than by
+// indexing the published dir, so nothing is staged and the task only reruns when the plate's
+// set of wells changes, the only thing the manifest depends on. No stub block - the script
+// is cheap and env-free, so -stub-run exercises it as is
+process index_images {
+    label "tiny"
+
+    publishDir { "${params.rn_publish_dir}/$input_dir" }
+    input:
         val input_dir
-        path images, stageAs: "input_images"
-        val plate
+        // wells: sorted [row, col] pairs
+        tuple val(plate), val(wells)
     output:
         path "$plate/manifest.tsv"
     script:
-        """
-        index_folder.py \
-        --input input_images \
-        --plates $plate \
-        --output ./
-        """
-    stub:
+        // Literal \t / \n escapes, expanded by printf %b, so the whole manifest stays on one script line
+        rows = wells.collect{ w -> ["${w[0]}${w[1].padLeft(2, '0')}", w[0], w[1].toInteger(), plate, "none"].join("\\t") }.join("\\n")
         """
         mkdir -p $plate
-        cd $plate
-        touch manifest.tsv
+        printf '%b\\n' '${rows}' > $plate/manifest.tsv
         """
 }
 
@@ -106,10 +131,10 @@ process index_images {
 process index_imagedir {
     label "normal"
     
-    conda params.tg_conda_env
-    container params.tg_container
+    conda params.rn_conda_env
+    container params.rn_container
     
-    storeDir "${input_dir}"
+    storeDir { "${input_dir}" }
     
     input:
         val input_dir

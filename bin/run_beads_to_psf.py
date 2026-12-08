@@ -200,7 +200,6 @@ if __name__ == "__main__":
     
     # Get the indexed image queries
     avail_iqs = [x for xs in reader.images.values() for x in xs]    
-    i = 1
     
     # Array to save the individual blobcrops
     bead_crops = []
@@ -211,8 +210,7 @@ if __name__ == "__main__":
                 iq.channel = args.channel
                 raw_img = reader.read_image(iq)   
 
-                bead_crops.extend(fetch_blobcrops(raw_img, i, border_window, xy_window, args.max_distance))
-                i+=1
+                bead_crops.extend(fetch_blobcrops(raw_img, iq.field, border_window, xy_window, args.max_distance))
 
     nblobs_raw = len(bead_crops)
     

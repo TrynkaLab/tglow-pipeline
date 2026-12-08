@@ -1,0 +1,7 @@
+plate	well	control_type
+P1	A10	negctrl
+P1	B10	negctrl
+P1	D11	posctrl
+P2	A10	negctrl
+P2	B10	negctrl
+P2	D11	posctrl

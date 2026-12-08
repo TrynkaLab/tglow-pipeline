@@ -62,7 +62,7 @@ class RunDecon:
             bl = None
         
         self.reader = AICSImageReader(self.input, plates_filter=args.plate, fields_filter=self.fields, blacklist=bl)
-        self.writer = AICSImageWriter(self.output)
+        self.writer = AICSImageWriter(self.output, skip_imagestats=True)
         
         if self.fields is None:
             self.fields = self.reader.fields[self.plate]
@@ -132,7 +132,7 @@ class RunDecon:
         for field in self.reader.fields[self.plate][str(row)][str(col)]:
             self.run_decon(field)
     
-        self.writer.write_image_stats( ImageQuery(self.plate, row, col, 1))
+        #self.writer.write_image_stats( ImageQuery(self.plate, row, col, 1))
 
     
     def run_decon(self, field):
@@ -153,7 +153,7 @@ class RunDecon:
                     cur_decon = self.deconvolute_clij2(image, channel)
                 elif self.mode == "clij2_nc":
                     cur_decon = self.deconvolute_clij2_nc(image, channel)
-                elif self.mode.startsWith("rlf_"):
+                elif self.mode in ("rlf_cpu", "rlf_gpu"):
                     # This is already done by clij2
                     #pad_len = round(image.shape[1]/2)+1
                     #image = np.pad(image, ((0,0),(pad_len, pad_len), (0, 0), (0, 0)), mode='constant', constant_values=0)
@@ -162,7 +162,7 @@ class RunDecon:
                     # This is already done by clij2
                     #cur_decon = cur_decon[pad_len:-pad_len,:,:]
                 else:
-                    raise(f"{self.mode} is not a valid decon mode")
+                    raise ValueError(f"{self.mode} is not a valid decon mode")
                 
                 log.debug(f"dtype: {cur_decon.dtype} max: {np.max(cur_decon)}")
             else:

@@ -1,157 +1,177 @@
 #!/usr/bin/env nextflow
 
-// Determine scaling factors
+// Resolve a channel_map's cycle/original-channel numbering (see the manifest's own
+// convention) into the final, cycle-merged channel indices calculate_scaling_factors
+// and measure_intensity actually need - see update_channel_map.py.
+process update_channel_map {
+    label "tiny"
+    // cache 'deep' is set in conf/processes.config (withName, so a profile's generic
+    // process.cache can't override it) - channel_indices is whichever well's copy arrived
+    // first, so its path changes between runs even when the contents don't
+
+    conda params.rn_conda_env
+    container params.rn_container
+
+    publishDir "$params.rn_publish_dir/rr__scaling/config"
+
+    input:
+        path channel_map
+        // One channel_indices.tsv per independent reference-plate group - all
+        // named "channel_indices.tsv" at their source, so stage each into its
+        // own numbered subdir to avoid a staging collision.
+        path channel_indices, stageAs: "channel_indices_input?/*"
+        path manifest
+        path manifest_registration
+    output:
+        path "updated_channel_map.tsv", emit: updated_channel_map
+        path "intensity_mask.txt", emit: intensity_mask
+        path "measure_intensity_extra_args.txt", emit: extra_args
+        // Re-emitted purely so publishDir copies the user's original channel_map next to
+        // the resolved one. Optional because this process also runs with no channel_map at
+        // all, where the input is the non-existent NO_CHANNEL_MAP sentinel - Nextflow stages
+        // that as a dangling symlink, so a required output here would fail the task.
+        path channel_map, emit: channel_map_out, optional: true
+    script:
+        """
+        update_channel_map.py \
+        --channel_map $channel_map \
+        --channel_indices channel_indices_input*/* \
+        --manifest $manifest \
+        --manifest_registration $manifest_registration \
+        --output_channel_map updated_channel_map.tsv \
+        --output_intensity_mask intensity_mask.txt \
+        --output_extra_args measure_intensity_extra_args.txt
+        """
+    stub:
+        """
+        touch updated_channel_map.tsv
+        echo "0:cell" > intensity_mask.txt
+        echo "--ref-nucl-channel 0 --qry-nucl-channel 0" > measure_intensity_extra_args.txt
+        """
+}
+
+// Determine scaling factors and sigmoid bias/slope from per-plate object/image intensity
+// parquet files (produced by measure_intensity, aggregated per-plate by stage_as_plate).
 process calculate_scaling_factors {
-    label 'normal'
-    
-    conda params.tg_conda_env
-    container params.tg_container
-    
-    storeDir "$params.rn_publish_dir/scaling"
-   // publishDir "$params.rn_publish_dir/", mode: 'copy'
+    label params.sc_label
+
+    conda params.rn_conda_env
+    container params.rn_container
+
+    publishDir "$params.rn_publish_dir/rr__scaling"
 
     input:
         val x
-        path blacklist
-        val plates
-        path registration_manifest
-        path control_dir, stageAs: "control_intensities/*"
-        val mask_channels
+        path plate_dirs, stageAs: "measurements/*"
+        path channel_map
+        path controls
+        // md5 of the small user files this task reads (contentHash), only feeds the cache key
+        val user_inputs_md5
     output:
         path "scaling_factors.txt", emit: scaling_factors
-        path "raw_scaling_factors.txt"
-        path "intensity_summary.tsv"
-        path "channel_index_with_scaling.tsv"
-        path "histograms"
+        path "sigmoid_bias.txt", emit: scaling_bias
+        path "sigmoid_slope.txt", emit: scaling_slope
+        path "scaling_index.tsv", emit: scaling_index
+        path "scaling_warnings.tsv", emit: scaling_warnings
+        // Per control image lower/upper values behind each plate's sigmoid x1/x2, for the QC report's density plots
+        path "sigmoid_inputs.tsv", emit: sigmoid_inputs
     script:
-        cmd = 
+        cmd =
         """
         calculate_scaling_factors.py \
+        --input measurements \
         --output ./ \
-        --plate $plates \
-        --q1 $params.rn_autoscale_q1 \
-        --q2 $params.rn_autoscale_q2\
+        --q1 $params.sc_autoscale_q1 \
+        --q2 $params.sc_autoscale_q2 \
+        --registration_threshold $params.sc_registration_thresh \
+        --registration_feature_pattern $params.sc_registration_pattern \
+        --uint_max $params.sc_uint_max \
+        --debris_min_ratio $params.sc_debris_min_ratio \
+        --debris_max_pct $params.sc_debris_max_pct \
+        --offset_mode $params.sc_offset_mode \
+        --min_cells_per_well $params.sc_offset_min_cells_per_well \
         """
-        
-        if (params.dc_run) {
-            // Not sure why I thought the scale_max was needed. The intensity files match the 16 bit already, so this
-            // is not needed.
-            //cmd += " --input $params.rn_decon_dir --scale_max $params.dc_clip_max"
-            cmd += " --input $params.rn_decon_dir --scale_max 65535"
-        } else {
-            cmd += " --input $params.rn_image_dir --scale_max 65535"
+
+        if (channel_map.name != "NO_CHANNEL_MAP") {
+            cmd += " --channel_map $channel_map"
         }
-        
-        // Add optional blacklist
-        if (params.rn_blacklist) {
-            cmd += " --blacklist $blacklist"
+
+        if (controls.name != "NO_CONTROLS") {
+            cmd += " --controls $controls"
         }
-        
-        if (control_dir.fileName.name != "NO_CONTROL_DIR") {
-             cmd += " --control_dir control_intensities"
+
+        if (params.sc_skip_sigmoid) {
+            cmd += " --skip_sigmoid"
         }
-        
-        // add optional registration manifest
-        if (params.rn_manifest_registration) {
-            cmd += " --plate_groups $registration_manifest"
+
+        if (params.sc_skip_debris_removal) {
+            cmd += " --skip_debris_removal"
         }
-        
-        if (params.rn_hybrid & mask_channels != "none") {
-            cmd += " --mask_channels $mask_channels"
-        }
-        
-        // TMP dummy variable
-        //cmd = "echo test > scaling_factors.txt"   
+
         cmd
     stub:
         """
         touch scaling_factors.txt
-        touch raw_scaling_factors.txt
-        touch intensity_summary.tsv
-        touch channel_index_with_scaling.tsv
-        mkdir histograms
+        touch sigmoid_bias.txt
+        touch sigmoid_slope.txt
+        touch scaling_index.tsv
+        touch scaling_warnings.tsv
+        touch sigmoid_inputs.tsv
         """
 }
 
-// Determine offsets for scaling factors based on controls
-process calculate_plate_offsets {
-    label 'normal_plus'
-    
-    conda params.tg_conda_env
-    container params.tg_container
-    
-    storeDir "$params.rn_publish_dir/scaling/offsets/"
-    stageInMode 'symlink'
-   // publishDir "$params.rn_publish_dir/", mode: 'copy'
-   
+
+// Pool this batch's scaling_index.tsv with one or more previous batches' and recompute the
+// scaling factors over the combined plate set, so the output dynamic range is comparable
+// across batches. Produces a drop-in replacement for calculate_scaling_factors' own
+// scaling_factors.txt - see scaling_reference_plan.md for the derivation.
+process consensus_scaling_factors {
+    label params.sc_label
+
+    conda params.rn_conda_env
+    container params.rn_container
+
+    publishDir "$params.rn_publish_dir/rr__scaling/consensus"
+
     input:
-        val x
-        tuple val(plate), val(mask_channels), val(merge_plates)
-        path registration, stageAs:"registration"
-        path masks, stageAs: 'masks'
-        tuple path(bp_files) val(basicpy_string)
-        path blacklist
-        path control_list
+        // The current index is staged under its own name because this process also DECLARES
+        // scaling_index.tsv as an output; the references are numbered (ref1.tsv, ref2.tsv, ...)
+        // because every one of them is really called scaling_index.tsv too and would otherwise
+        // collide. Provenance survives the renaming - each file carries its own ref_plate column.
+        path current_index, stageAs: "current_scaling_index.tsv"
+        path reference_indices, stageAs: "ref*.tsv"
+        // Passed through unchanged so rr__scaling/consensus is a complete, self-contained
+        // replacement set: the sigmoid is fit in raw intensity units and is independent of
+        // scale_factor, so pooling never invalidates it.
+        path sigmoid_bias, stageAs: "in_sigmoid_bias.txt"
+        path sigmoid_slope, stageAs: "in_sigmoid_slope.txt"
+        // md5 of the small user files this task reads (contentHash), only feeds the cache key
+        val user_inputs_md5
     output:
-        path "$plate", emit: plate_offset
+        path "scaling_factors.txt", emit: scaling_factors
+        path "scaling_index.tsv", emit: scaling_index
+        path "consensus_diagnostics.tsv", emit: diagnostics
+        path "scaling_warnings.tsv", emit: scaling_warnings
+        path "sigmoid_bias.txt", emit: scaling_bias
+        path "sigmoid_slope.txt", emit: scaling_slope
     script:
-        cmd = 
         """
-        masked_control_intensity_calculator.py \
-        --output ./ \
-        --plate $plate \
-        --obj_mask_dir ./masks \
-        --obj_mask_pattern *_cell_mask_*_cp_masks.tiff\
+        consensus_scaling_factors.py \
+        --current $current_index \
+        --references $reference_indices \
+        --output ./
+
+        cp $sigmoid_bias sigmoid_bias.txt
+        cp $sigmoid_slope sigmoid_slope.txt
         """
-        
-        if (params.rn_dummy_mode) {
-            cmd += " --dummy_mode"
-        }
-        
-        if (params.rn_threshold) {
-            cmd += " --threshold"
-        }
-        
-        if (params.rn_control_list) {
-            cmd += " --controls $control_list"
-        }
-        
-        if (params.rn_blacklist) {
-            cmd += " --blacklist $blacklist"
-        }
-        
-        if (params.dc_run) {
-            cmd += " --input $params.rn_decon_dir"
-        } else {
-            cmd += " --input $params.rn_image_dir"
-        }
-        
-        if (merge_plates) {
-            cmd += " --plate_merge " + merge_plates
-        }
-        
-        if (registration.fileName.name != "NO_REGISTRATION") {
-            cmd += " --registration_dir ./registration"
-        }
-                
-        if (basicpy_string && basicpy_string != "NO_FLATFIELD") {
-            cmd += " --flatfields $basicpy_string"
-        }
-        
-        if (params.rn_max_project | params.rn_hybrid) {
-            cmd += " --max_project"
-        }
-        
-        if (params.rn_hybrid & mask_channels != "none") {
-            cmd += " --mask_dir ./masks"
-            cmd += " --mask_pattern *_nucl_mask_*_cp_masks.tiff"
-            cmd += " --mask_channels $mask_channels"
-        }
     stub:
         """
-        mkdir $plate
-        cd $plate
-        touch plate_offset.txt
+        touch scaling_factors.txt
+        touch scaling_index.tsv
+        touch consensus_diagnostics.tsv
+        touch scaling_warnings.tsv
+        touch sigmoid_bias.txt
+        touch sigmoid_slope.txt
         """
-
 }
+

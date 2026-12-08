@@ -4,26 +4,29 @@
 // regular queue
 process finalize_and_cellprofiler {
     label params.cpr_label
-    
+
     conda params.cpr_conda_env
     container params.cpr_container
-    
-    storeDir "$params.rn_publish_dir/features/cellprofiler"
+
+    // toString().toBoolean() since a CLI override arrives as the String "false", which
+    // Groovy treats as truthy - a plain `enabled: params.x` would never disable this.
+    publishDir "$params.rn_publish_dir/rr__features/cellprofiler", enabled: params.cpr_publish_features_per_well.toString().toBoolean()
     scratch params.rn_scratch
 
     input:
-        tuple val(key), val(well), val(manifest), path(cell_masks, stageAs: "cell_masks/*"), path(nucl_masks, stageAs: "nucl_masks/*"), val(decon_plates), val(merge_plates), path(registration, stageAs:"registration_tmp/*")
-        path images, stageAs: "input_images"
+        tuple val(key), val(well), val(manifest), path(cell_masks, stageAs: "cell_masks/*"), path(nucl_masks, stageAs: "nucl_masks/*"), val(decon_plates), val(merge_plates), path(registration, stageAs:"registration_tmp/*"), path(well_dirs, stageAs: "well_dirs/cycle?/*"), val(input_fingerprint)
         tuple path(basicpy_files), val(basicpy_string)
         path scaling_file
         path slope_file
         path bias_file
         path pipeline
+        // md5 of the small user files this task reads (contentHash), only feeds the cache key
+        val user_inputs_md5
 
     output:
-        path "features/${well.relpath}/*"
+        tuple val(well), path("features/${well.relpath}/*"), emit: features
     script:
-    
+
         // Stage the masks
         cmd =
         """
@@ -35,6 +38,13 @@ process finalize_and_cellprofiler {
             cmd += "ln -s \$(pwd)/nucl_masks/* ./masks/${well.relpath}/"
         }
         
+        // Rebuild the <plate>/<row>/<col> layout the reader expects from this well's per-cycle
+        // dirs - cycle<i> follows wellToPath's order (ref plate, then merge plates). The
+        // input_fingerprint val is not used here, it only feeds the cache key
+        cmd += ([well.plate] + (merge_plates ?: [])).withIndex().collect{ plate, i ->
+            "\nmkdir -p input_images/${plate}/${well.row}\nln -s \$(pwd)/well_dirs/cycle${i + 1}/${well.col} input_images/${plate}/${well.row}/${well.col}\n"
+        }.join("")
+
         // Stage the registration 
         cmd += 
         """
@@ -66,7 +76,7 @@ process finalize_and_cellprofiler {
             cmd += " --flatfields $basicpy_string"
         }
         
-        if ((params.rn_manualscale != null | params.rn_autoscale) & scaling_file.name != "NO_SCALE")  {
+        if ((params.sc_manualscale != null || params.sc_autoscale) && scaling_file.name != "NO_SCALE")  {
             cmd += " --scaling_factors $scaling_file"
         }
         
@@ -79,11 +89,11 @@ process finalize_and_cellprofiler {
         }
         
         
-        if (params.rn_max_project | params.rn_hybrid) {
+        if (params.rn_max_project || params.rn_hybrid) {
             cmd += " --max_project --no_zstack"
         }
-        
-        if (params.rn_hybrid & manifest.mask_channels != "none") {
+
+        if (params.rn_hybrid && manifest.mask_channels != "none") {
             cmd += " --mask_dir ./masks"
             cmd += " --mask_pattern *_nucl_mask_*_cp_masks.tiff"
             cmd += " --mask_channels ${manifest.mask_channels.collect{ well.plate + "=" + it }.join(' ')}"
@@ -160,22 +170,27 @@ process cellprofiler {
     conda params.cpr_conda_env
     container params.cpr_container
     
-    storeDir "$params.rn_publish_dir/features/cellprofiler"
+    // toString().toBoolean() since a CLI override arrives as the String "false", which
+    // Groovy treats as truthy - a plain `enabled: params.x` would never disable this.
+    publishDir "$params.rn_publish_dir/rr__features/cellprofiler", enabled: params.cpr_publish_features_per_well.toString().toBoolean()
     scratch params.rn_scratch
 
     input:
-        tuple val(well), path(images, stageAs: "input_images/*")
+        tuple val(well), path(images, stageAs: "input_images/*"), path(masks, stageAs: "input_masks/*")
         path pipeline
+        // md5 of the small user files this task reads (contentHash), only feeds the cache key
+        val user_inputs_md5
     output:
-        path "features/${well.relpath}/*"
+        tuple val(well), path("features/${well.relpath}/*"), emit: features
     script:
-    
+
         // Outputs the cp files into ./images
-        cmd = 
+        cmd =
         """
         mkdir -p images/${well.relpath}
         ln -s \$(pwd)/input_images/* images/${well.relpath}/
-        
+        ln -s \$(pwd)/input_masks/* images/${well.relpath}/
+
         # Convert format from OME tiff to CP
         stage_cellprofiler.py \
         --input ./images \

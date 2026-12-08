@@ -7,7 +7,6 @@ import string
 import argparse
 import json
 import numpy as np
-from basicpy import BaSiC
 from pathlib import Path
 from skimage import transform, io, exposure, color, util, filters, measure
 from matplotlib import pyplot as plt
@@ -97,13 +96,6 @@ class Registration:
                 raise RuntimeError("Need to supply reference and query evaluation channels for registration evaluation")      
             
         # Check number of fields matches
-        self.fields = self.plate_reader.fields[self.ref_plate]
-        
-        for plate_merge in self.plates_merge:
-            
-            if len(self.plate_reader.fields[plate_merge]) != len(self.fields):
-                raise RuntimeError("Number of fields in merge plate must match number of fields in reference plate")     
-        
         self.offset_x = int(args.offset_x)
         self.offset_y = int(args.offset_y)
         
@@ -207,7 +199,7 @@ class Registration:
             elif self.mode == "CROSS":
                 align_mat = np.eye(3, dtype=np.float64)
                 #offset, _, _ = phase_cross_correlation(ref_stack, qry_stack_in, reference_mask=ref_mask, return_error='always')
-                offset, _, _ = phase_cross_correlation(ref_stack, qry_stack_in, reference_mask=ref_mask, moving_mask=qry_mask, return_error='always')
+                offset, _, _ = phase_cross_correlation(ref_stack, qry_stack_in, reference_mask=ref_mask, moving_mask=qry_mask)
                 # Offsets are inverted compared to stackreg
                 align_mat[0,2] = -offset[1]
                 align_mat[1,2] = -offset[0]                                    
@@ -336,7 +328,7 @@ class Registration:
     def printParams(self):
         
         log.info(f"Input plates:\t{str(self.ref_plate)}")
-        log.info(f"Input fields:\t{str(self.fields)}")
+        #log.info(f"Input fields:\t{str(self.fields)}")
         #log.info(f"Input planes:\t{str(self.planes)}")   
         #log.info(f"Input channel:\t{str(self.channels)}")     
         log.info(f"Input:\t\t{self.input}")
@@ -363,8 +355,8 @@ if __name__ == "__main__":
     parser.add_argument('-i','--input', help='Base dir to raw input')
     parser.add_argument('-o','--output', help='Output prefix')
     parser.add_argument('-p','--plate', help='Subfolder in raw dir to process', nargs='+')
-    parser.add_argument('-r','--ref_channel', help='Reference channel for registration (nucleus)', nargs=1, default=None)
-    parser.add_argument('-q','--qry_channel', help='Query channel for registration (nucleus)', nargs="+", default=None)
+    parser.add_argument('-r','--ref_channel', help='Reference channel for registration (nucleus, 0-indexed)', nargs=1, default=None)
+    parser.add_argument('-q','--qry_channel', help='Query channel for registration (nucleus, 0-indexed)', nargs="+", default=None)
     parser.add_argument('-m','--plate_merge', help='Plates to align using pystackreg (e.g. multiple cycles of the same plate). Output will be added as additional channels.', nargs='+', default=None)
     parser.add_argument('--fields', help='Fields to use. <field #1> | [<field #1> <field #2> <field #n>]', nargs='+', default=None)
     #parser.add_argument('--planes', help='Z planes to use. <plane #1> | [<plane #1> <plane #2> <plane #n>]', nargs='+', default=None)

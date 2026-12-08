@@ -1,23 +1,29 @@
 #!/usr/bin/env nextflow
-include { prepare_manifest; fetch_raw } from '../processes/staging.nf'
-
+include { validateParameters } from 'plugin/nf-schema'
+include { prepare_manifest; parse_fieldmatrix; fetch_raw } from '../processes/staging.nf'
 
 // Workflow to stage the data from NFS to lustre
 workflow stage {
     main:
-        //------------------------------------------------------------
-        if (params.rn_publish_dir == null) {
-            error "rn_publish_dir file parameter is required: --rn_publish_dir"
-        }
-        
-        if (params.rn_manifest == null) {
-            error "rn_manifest file parameter is required: --rn_manifest"
+    
+        // Check parameters
+        if (params.rn_skip_checks) {
+            log.warn("Skipping parameter checks")
+        } else {
+            // Validate parameters plugin
+            validateParameters()
+                                
+            //------------------------------------------------------------
+            if (params.rn_publish_dir == null) {
+                error "rn_publish_dir file parameter is required: --rn_publish_dir"
+            }
+            
+            if (params.rn_manifest == null) {
+                error "rn_manifest file parameter is required: --rn_manifest"
+            }
         }
 
-        // Set runtime defaults, these are overidden when specified on commandline
-        params.rn_image_dir = params.rn_publish_dir + "/images"
-        params.rn_decon_dir = params.rn_publish_dir + "/decon"
-    
+
         // Read manifest
         manifest = Channel.fromPath(params.rn_manifest)
             .splitCsv(header:true, sep:"\t")
@@ -25,7 +31,15 @@ workflow stage {
                 
         // Read in the manifest
         if (params.rn_manifest_well == null) {
-            manifests_in = prepare_manifest(manifest).manifest
+            
+            // Prepare the PE manifest based on the index xml
+            prepped_manifest = prepare_manifest(manifest)
+            
+            // Extract the field matrix from the index json
+            parse_fieldmatrix(prepped_manifest.metadata)
+            
+            manifests_in = prepped_manifest.manifest
+            
         } else {
             manifests_in = Channel.from(params.rn_manifest_well)
         }
@@ -33,14 +47,14 @@ workflow stage {
         well_channel = manifests_in.flatMap{ manifest_path -> file(manifest_path).splitCsv(header:["well", "row", "col", "plate", "index_xml"], sep:"\t") }
 
         // tuple val(key), val(plate), val(well), val(row), val(col), val(index_xml)
-        well_channel = well_channel.map(row -> {tuple(
+        well_channel = well_channel.map{ row -> tuple(
             row.plate + ":" + row.well,
             row.plate,
             row.well,
             row.row,
             row.col,
             row.index_xml
-        )})
+        ) }
         
 
         // Filter blacklist
@@ -55,9 +69,7 @@ workflow stage {
             
             log.info("Blacklist consists of items: " + blacklist)
             
-            well_channel=well_channel.filter(row -> {
-                row[0] !in blacklist       
-            })
+            well_channel=well_channel.filter{ row -> row[0] !in blacklist }
             
         }
                 

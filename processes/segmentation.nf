@@ -5,8 +5,8 @@
 process cellpose {
     label params.cp_label
     
-    conda params.tg_conda_env
-    container params.tg_container
+    conda params.rn_conda_env
+    container params.rn_container
     
     storeDir "${params.rn_publish_dir}/masks/"
     scratch params.rn_scratch
@@ -65,24 +65,12 @@ process cellpose {
             cmd += " --nucl_prob_threshold ${params.cp_nucl_prob_threshold}"
         }
         
-        if (params.rn_max_project & !params.rn_hybrid) {
+        if (params.rn_max_project && !params.rn_hybrid) {
             cmd += " --no_3d"
         }
         
         if (params.cp_dont_use_nucl_for_declump) {
             cmd += " --dont_use_nucl_for_declump"
-        }
-        
-        if (params.cp_cell_power) {
-            cmd += " --cell_power ${params.cp_cell_power}"
-        }
-        
-        if (params.cp_nucl_power) {
-            cmd += " --nucl_power ${params.cp_nucl_power}"
-        }
-        
-        if (params.cp_dont_post_process) {
-            cmd += " --dont_post_process"
         }
         
         if (params.cp_downsample) {

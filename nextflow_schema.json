@@ -11,9 +11,19 @@
       "description": "",
       "default": "",
       "properties": {
+        "workflow": {
+          "type": "string",
+          "description": "Which entry workflow to run: 'stage' (fetch raw data from NFS and recode into the OME file structure) or 'run_pipeline' (the main processing pipeline). Replaces the old `-entry` CLI flag, which is no longer supported under Nextflow's strict syntax parser.",
+          "enum": ["stage", "run_pipeline"]
+        },
+        "rn_skip_checks": {
+          "type": "boolean",
+          "default": false,
+          "description": "Skip parameter checks, useful for testing"
+        },
         "rn_manifest": {
           "type": "string",
-          "description": "Core manifest set bp_channels to none to not run basicpy set cp_cell_channel to none to not run cellpose set cp_nucl_channel to none to run cellpose without a nucleus channel If a registration manifest is provided, only reference plates will be run through cellpose <plate> <index_xml> <channels> <bp_channels> <cp_nucl_channel> <cp_cell_channel> <dc_channels> <dc_psfs> <mask_channels> <scale_factors>",
+          "description": "Core manifest set ff_channels to none to not run basicpy set cp_cell_channel to none to not run cellpose set cp_nucl_channel to none to run cellpose without a nucleus channel If a registration manifest is provided, only reference plates will be run through cellpose. dc_psfs is a comma-separated list of <0-indexed channel>=<path> pairs, e.g. 0=psf1.tif,3=psf4.tif <plate> <index_xml> <ff_channels> <cp_nucl_channel> <cp_cell_channel> <dc_psfs> <mask_channels>",
           "format": "file-path",
           "mimetype": "text/csv"
         },
@@ -23,11 +33,17 @@
           "format": "file-path",
           "mimetype": "text/csv"
         },
-        "rn_control_list": {
+        "sc_control_list": {
           "type": "string",
-          "description": "Control file to use to calculate plate offsets based on control cells for each channel <plate> <well> <channels> <name> plate1 A10 1,2,3 controlA plate1 B10 1,2,3 controlA plate1 C10 1,2,3 controlA plate1 D11 5,6,7 controlB plate1 D12 5,6,7 controlB",
+          "description": "Controls file used by calculate_scaling_factors (sc_autoscale) to derive plate offsets and sigmoid bias/slope from control wells. <plate> <well> <control_type> plate1 A10 controlA plate1 B10 controlA plate1 D11 controlB. Optional - if null, plate-offset correction is skipped (dynamic-range-only scaling). Requires sc_channel_map to also be set when provided.",
           "format": "file-path",
           "mimetype": "text/csv"
+        },
+        "sc_channel_map": {
+          "type": "string",
+          "description": "Channel map TSV, also used by measure_intensity for --intensity-mask. Columns: cycle, channel, name, dynamic_range_feature, plate_offset_feature, sigmoid_lower_feature, sigmoid_upper_feature, sigmoid_lower_quantile, sigmoid_upper_quantile, control_population, measure_in (optional skip_scaling/skip_sigmoid/skip_plate_offsets booleans and sigmoid_from_channel too). channel is the ORIGINAL per-plate channel number (matching the main manifest's own convention, 0-indexed) - not the final cycle-merged index - optionally suffixed ':in'/':ex' to reference the inclusive/exclusive channel demultiplexed from masking that channel. cycle says which imaging cycle a row's channel belongs to - 1 is the reference cycle, 2 the first merged query cycle, and so on, matching channel_indices.tsv's cycle column. Keying by cycle rather than plate means one channel_map covers every reference-plate group in a run (each group has its own cycle 1, cycle 2, ...); update_channel_map errors if the groups do not share a channel layout. measure_in is 'cell' or 'nucleus' (default 'cell'), and drives which mask measure_intensity averages that channel's pixels over. control_population is a regex fullmatched against sc_control_list's control_type column (e.g. 'pos_control|neg_control' to pool two control types for one channel) - blank means every control well counts; if both sc_channel_map and sc_control_list are set, every non-blank control_population is validated at pipeline start to match at least one control_type, failing fast on typos. sigmoid_from_channel names another channel_map row by its name column, whose fitted sigmoid this channel reuses per plate instead of fitting its own - intended for the ':in'/':ex' mask channels, where masking zeroes the background so sigmoid_lower_feature has nothing to measure; only the sigmoid is borrowed, the scale factor still comes from this channel's own dynamic range. The four *_feature columns name just the measured statistic (max, background_mean, ...) - update_channel_map prefixes each with its own row's resolved channel, since measure_intensity writes its measurements as ch<final>__<stat> columns and the final index isn't knowable when you write the map (cycle 2 channel 1's 'max' becomes 'ch4__max'). Writing a value out in full (ch0__background_mean) opts out, so a row can point at another channel's feature on purpose. update_channel_map resolves channel/cycle into final indices against finalize's channel_indices.tsv before calculate_scaling_factors/measure_intensity run. Optional - if null, a dynamic-range-only channel_map is auto-built from sc_autoscale_q1 for scaling, and every channel defaults to measure_in=cell.",
+          "format": "file-path",
+          "mimetype": "text/tab-separated-values"
         },
         "rn_manifest_well": {
           "type": "string",
@@ -46,13 +62,13 @@
         },
         "rn_image_dir": {
           "type": "string",
-          "description": "Permanent cache for images [optional] Defaults to: ${rn_publish_dir}/images",
+          "description": "Permanent cache for images [optional] Defaults to: ../results/images (relative to launch dir, independent of rn_publish_dir)",
           "format": "directory-path",
           "default": "../results/images"
         },
         "rn_decon_dir": {
           "type": "string",
-          "description": "Permanent cache for deconvolutions [optional] Defaults to: ${rn_publish_dir}/decon",
+          "description": "Permanent cache for deconvolutions [optional] Defaults to: ../results/decon (relative to launch dir, independent of rn_publish_dir)",
           "format": "directory-path",
           "default": "../results/decon"
         },
@@ -88,12 +104,12 @@
           "default": 1000,
           "description": "When making cellcrops, if there are more then this many cells per field, skip the field"
         },
-        "tg_conda_env": {
+        "rn_conda_env": {
           "type": "string",
           "default": "/software/teamtrynka/installs/tglow",
           "description": "Tglow conda env path"
         },
-        "tg_container": {
+        "rn_container": {
           "type": "string",
           "description": "Container for the tglow environment"
         }
@@ -119,73 +135,105 @@
       "description": "",
       "default": "",
       "properties": {
-        "bp_run": {
+        "ff_run": {
           "type": "boolean",
           "default": true,
           "description": "Run flatfield estimation or not. Overrides the manifest"
         },
-        "bp_global_flatfield": {
+        "ff_global_flatfield": {
           "type": "boolean",
           "description": "Fit one flatfield per plate-channel, or one global flatfield per channel shared among the plates of a cycle"
         },
-        "bp_label": {
+        "ff_label": {
           "type": "string",
           "default": "himem",
           "description": "Resource label for flatfield estimation"
         },
-        "bp_mode": {
+        "ff_mode": {
           "type": "string",
           "default": "POLY",
           "description": "Mode, one of BASICPY, POLY or PE"
         },
-        "bp_threshold": {
+        "ff_threshold": {
           "type": "boolean",
-          "description": "Should images be multi-otsu thresholded prior to fitting. Two top tiers treated as foreground. Helpful in sparse images but can throw off valuation if strong flatfield not handled well or outliers exist. In BASICPY mode mask is supplied as fitting_weights to fit only actual signal avoiding background fitting. In POLY the polynomial is fit on foreground pixels only."
+          "description": "Should images be thresholded prior to fitting, so only foreground pixels are used (see ff_threshold_mode). Helpful in sparse images but can throw off valuation if strong flatfield not handled well or outliers exist. In BASICPY mode a plain Otsu mask is supplied as fitting_weights to fit only actual signal avoiding background fitting. In POLY the polynomial is fit on foreground pixels only."
         },
-        "bp_degree": {
+        "ff_threshold_mode": {
+          "type": "string",
+          "default": "otsu_log",
+          "enum": ["otsu_log", "otsu"],
+          "description": "Threshold used with ff_threshold for POLY fitting and the validation images. 'otsu_log': Otsu on log intensities after flooring low values (same as sc_debris_method Otsu_log). 'otsu': 2 class Otsu divided by 4, more lenient but lets background through when the signal is dim."
+        },
+        "ff_bin_stat": {
+          "type": "string",
+          "default": "mean",
+          "enum": ["mean", "median", "trimmed", "none"],
+          "description": "[POLY only] Summarise the thresholded images into one value per ff_bin_size bin, pooling the foreground pixels of all images, and fit the polynomial on those bins with equal weight. 'mean': smoothest fit. 'median': ignores bright outliers (debris) but noisier. 'trimmed': mean after dropping ff_bin_trim from each end per bin. 'none': previous behaviour, fit on 4x4 block means of every image."
+        },
+        "ff_bin_size": {
+          "type": "integer",
+          "default": 20,
+          "description": "[POLY only] Bin edge in px for ff_bin_stat, must evenly divide the image size (20 gives 108x108 bins at 2160 px)."
+        },
+        "ff_bin_trim": {
+          "type": "number",
+          "default": 0.1,
+          "description": "[POLY only] Fraction dropped from each end within a bin when ff_bin_stat is 'trimmed'."
+        },
+        "ff_bin_min_pixels": {
+          "type": "integer",
+          "default": 50,
+          "description": "[POLY only] Bins with fewer foreground pixels, pooled over all images, are left out of the fit."
+        },
+        "ff_degree": {
           "type": "integer",
           "default": 0,
           "description": "Degree for polynomial (2-4 recommended). If <=0 special polynomial model used same as PE Harmony fits, else numpy.polynomial.polynomial.polyvander2d used to generate design matrix with all combinations of x^i*y^i. Higher degrees more likely to overfit."
         },
-        "bp_channels": {
+        "ff_channels": {
           "type": "string",
-          "description": "Channels to fit basicpy models on, leave null to run all channels specified in manifest (recommended). To not run basicpy for a plate, set channels to \"none\". Otherwise specify [[<plate>,<channel>,<index_xml>],...] to override manifest."
+          "description": "Channels to fit basicpy models on, leave null to run all channels specified in manifest (recommended). To not run basicpy for a plate, set channels to \"none\". Otherwise specify [[<plate>,<channel>,<index_xml>],...] to override manifest. <channel> is 0-indexed, same as the manifest's own ff_channels column."
         },
-        "bp_nimg": {
+        "ff_nimg": {
           "type": "integer",
           "default": 200,
           "description": "Number of random images to read into memory. Sampled with replacement. If no other option specified, this is number of images flatfield is trained on."
         },
-        "bp_nimg_test": {
+        "ff_nimg_test": {
           "type": "integer",
           "default": 100,
           "description": "Number of images for independent sampling used for testing flatfield. Set 0 to skip flatfield evaluation."
         },
-        "bp_merge_n": {
+        "ff_seed": {
           "type": "integer",
-          "description": "Number of images to max project into a compound \u2014 nimg times. If >1 basicpy run on nimg images each compound of merge_n images. Set null to run vanilla basicpy with no merging. Useful if low density images and flatfields tend to background signal rather than foreground. Recommended bp_nimg=100 and bp_merge_n=50 starting point but mileage varies. WARNING: samples same images into different compounds so some overlapping."
+          "default": 42,
+          "description": "Seed for the random image sampling used in flatfield estimation, so flatfields are reproducible between runs. Set null to leave it unseeded."
         },
-        "bp_pseudoreplicates": {
+        "ff_merge_n": {
+          "type": "integer",
+          "description": "Number of images to max project into a compound \u2014 nimg times. If >1 basicpy run on nimg images each compound of merge_n images. Set null to run vanilla basicpy with no merging. Useful if low density images and flatfields tend to background signal rather than foreground. Recommended ff_nimg=100 and ff_merge_n=50 starting point but mileage varies. WARNING: samples same images into different compounds so some overlapping."
+        },
+        "ff_pseudoreplicates": {
           "type": "integer",
           "description": "Pseudoreplicate in memory related to merge_n but instead of disk I/O only nimg images read then pseudoreplicate compound images of size merge_n made. Sampling with replacement and overlaps possible. Goal similar to merge_n but avoids major IO load. Recommended to set nimg high to reduce overlap."
         },
-        "bp_pseudoreplicates_test": {
+        "ff_pseudoreplicates_test": {
           "type": "integer",
-          "description": "Same as bp_pseudoreplicates but for flatfield evaluation"
+          "description": "Same as ff_pseudoreplicates but for flatfield evaluation"
         },
-        "bp_use_ridge": {
+        "ff_use_ridge": {
           "type": "boolean",
           "description": "Use ridge regression instead of OLS to fit polynomial. Uses RidgeCV and 10 fold CV to find optimal alpha"
         },
-        "bp_all_planes": {
+        "ff_all_planes": {
           "type": "boolean",
           "description": "Instead of randomly picking one plane for a stack, use all planes. Can cause issues with basicpy as it assumes random variation between images. When rn_max_project true all planes are read and max projected so not an issue. Not recommended."
         },
-        "bp_autosegment": {
+        "ff_autosegment": {
           "type": "boolean",
           "description": "Apply basicpy autosegment option, opposite of threshold, applies mask erosion. Not recommended, basicpy only."
         },
-        "bp_no_tune": {
+        "ff_no_tune": {
           "type": "boolean",
           "description": "Do not tune basicpy model. Not recommended, basicpy only."
         }
@@ -236,10 +284,6 @@
         "dc_run": {
           "type": "boolean",
           "description": "Run deconvolution or not"
-        },
-        "dc_psfs": {
-          "type": "string",
-          "description": "Point spread functions used for deconvolution. Leave null to not run deconvolution, better specified in manifest"
         },
         "dc_niter": {
           "type": "integer",
@@ -314,25 +358,9 @@
           "type": "boolean",
           "description": "Fit nucleus mask but do not use nuclei to declump objects in mask creation."
         },
-        "cp_cell_power": {
-          "type": "string",
-          "hidden": true,
-          "description": "Raise cell images to power then scale. Deprecated/experimental. Soft thresholding if cellpose fits masks too strongly to noise. Option if tweaking cellprob threshold or post-processing insufficient."
-        },
-        "cp_nucl_power": {
-          "type": "string",
-          "hidden": true,
-          "description": "Raise nucleus images to power then scale. Deprecated/experimental. Soft thresholding if cellpose fits masks too strongly to noise. Option if tweaking cellprob threshold or post-processing insufficient."
-        },
         "cp_downsample": {
           "type": "number",
           "description": "Downsample images in YX prior to running cellpose. Scales diameter, anisotropy, min cell area, min nucl area to match. Improves speed at cost of mask resolution. Masks scaled up by nearest neighbour interpolation. Recommended integer values producing whole number in YX, 2 is good."
-        },
-        "cp_dont_post_process": {
-          "type": "boolean",
-          "default": true,
-          "description": "To not post process masks in 3d mode set true. In 3d some post-processing on nuclei applied: local otsu thresholding, hole closing, mask multiplied with cellpose masks to contain region with signal. Prevents incorrect masks due to z-bleedover from PSF residual signal. Deprecated/experimental.",
-          "hidden": true
         },
         "cp_cell_flow_thresh": {
           "type": "number",
@@ -367,47 +395,121 @@
       "description": "",
       "default": "",
       "properties": {
-        "rn_manualscale": {
+        "sc_label": {
+          "type": "string",
+          "default": "normal",
+          "description": "Resource label for scaling"
+        },
+        "sc_manualscale": {
           "type": "string",
           "description": "Path to scaling_factors.txt with line formatted: <plate>_ch<channel>=<scale> <plate>_ch<channel>=<scale> <plate>_ch<channel>=<scale> Space separated Channels zero indexed <plate> is the reference plate <channel> after merging cycles <scale> factor by which channel in plate is divided",
           "format": "file-path",
           "mimetype": "text/plain"
         },
-        "rn_scale_slope": {
+        "sc_scale_slope": {
           "type": "string",
-          "description": "Path to scaling_<slope/bias>.txt with one line formatted: <plate>_ch<channel>=<slope/bias> <plate>_ch<channel>=<slope/bias> <plate>_ch<channel>=<slope/bias> Sets shape of sigmoid curve used to weigh scaling factors differently in intensity ranges. Background pixels remain unscaled, smooth transition scales foreground pixels. Pipeline supports only pre-calculated slope and bias, cannot auto-estimate. Must supply both slope and bias if used. If null, scaling_factors applied uniformly. Works with --rn_manualscale and --rn_autoscale.",
+          "description": "Path to scaling_<slope/bias>.txt with one line formatted: <plate>_ch<channel>=<slope/bias> <plate>_ch<channel>=<slope/bias> <plate>_ch<channel>=<slope/bias> Sets shape of sigmoid curve used to weigh scaling factors differently in intensity ranges. Background pixels remain unscaled, smooth transition scales foreground pixels. Pipeline supports only pre-calculated slope and bias, cannot auto-estimate. Must supply both slope and bias if used. If null, scaling_factors applied uniformly. Works with --sc_manualscale and --sc_autoscale.",
           "format": "file-path",
           "mimetype": "text/plain"
         },
-        "rn_scale_bias": {
+        "sc_scale_bias": {
           "type": "string",
-          "description": "See rn_scale_slope (must supply with rn_scale_slope if supplied)",
+          "description": "See sc_scale_slope (must supply with sc_scale_slope if supplied)",
           "format": "file-path",
           "mimetype": "text/plain"
         },
-        "rn_autoscale": {
+        "sc_autoscale": {
           "type": "boolean",
-          "description": "Automatically determine scaling factors based on all images in manifest (excluding blacklist) Overrides rn_manualscale Runs after dc_clip_max applied Waits till deconvolution queue empty No feature extraction jobs submitted until autoscale completes Interacts with rn_controllist so dynamic range is optimal after plate offset factors. If rn_controllist is provided, rn_autoscale is on by default."
+          "description": "Automatically determine scaling factors based on all images in manifest (excluding blacklist) Overrides sc_manualscale Runs after dc_clip_max applied Waits till deconvolution queue empty No feature extraction jobs submitted until autoscale completes Interacts with sc_control_list so dynamic range is optimal after plate offset factors. sc_control_list requires sc_autoscale=true; setting it without sc_autoscale is an error."
         },
-        "rn_autoscale_q1": {
+        "sc_autoscale_q1": {
           "type": "string",
-          "default": "q99.9999",
-          "description": "Controls value to scale to within an image (quantiles of pixels). Valid options: 'q0', 'q0.1', 'q1', 'q5', 'q25', 'q50', 'q75', 'q90', 'q99', 'q99.9', 'q99.99', 'q99.999', 'q99.9999', 'q99.99999', 'q100', 'mean' Not all options practically sensible, recommend not below q99."
+          "default": "max",
+          "description": "The measure_intensity feature stat to read per cell/image for dynamic-range scaling (e.g. 'max' reads the ch<N>__max column). Only used to auto-derive a channel_map when sc_channel_map is null - ignored otherwise, since an explicit channel_map's dynamic_range_feature takes over. Valid options are whatever stat suffixes measure_intensity actually computes, e.g. 'min', 'q25', 'q50', 'mean', 'q75', 'q99', 'q99.9', 'q99.999', 'max'."
         },
-        "rn_autoscale_q2": {
-          "type": "integer",
-          "default": 95,
+        "sc_autoscale_q2": {
+          "type": "number",
+          "default": 0.95,
           "description": "Controls which quantile is taken across all images for chosen q1 Valid options: 0 - 1"
         },
-        "rn_dummy_mode": {
-          "type": "boolean",
-          "description": "Generate plate offsets in dummy mode (returns all 1\u2019s for equal scaling, just for testing)",
-          "hidden": true
+        "sc_uint_max": {
+          "type": "integer",
+          "default": 65535,
+          "description": "Max value of the raw intensity range - dynamic_range_feature quantiles (raw pixel intensities from measure_intensity) are divided by this so scale_factor comes out as a 0-1 ratio, matching what rescale_stack_inplace's `stack /= factor` expects (it has no rescale-back-up step afterward). Only change this if your images aren't 16-bit (e.g. 4095 for 12-bit-in-16-bit-container cameras that were never bit-shifted up)."
         },
-        "rn_threshold": {
+        "sc_registration_thresh": {
+          "type": "number",
+          "default": 0.4,
+          "description": "Minimum registration correlation an object's matching columns (see sc_registration_pattern) must all meet to be kept; objects below threshold on any matching column (or missing/NaN) are removed before scaling factors are computed. Also used by the QC report (Tab 2 qc'ed cell count/density plot, Tab 5 intensity stats) - shared rather than duplicated since both are the same registration-QC concept."
+        },
+        "sc_registration_pattern": {
+          "type": "string",
+          "default": "registration_corr",
+          "description": "Substring used to find per-channel-pair registration correlation columns in object_features for sc_registration_thresh filtering. Also used by the QC report, same reasoning as sc_registration_thresh."
+        },
+        "sc_skip_sigmoid": {
           "type": "boolean",
-          "description": "When calculating plate offsets, threshold channel images prior to calculating mean object intensities. Background regions ignored. Otsu threshold on whole image used.",
-          "hidden": true
+          "default": false,
+          "description": "Skip sigmoid fitting globally and apply the raw scale factor (dynamic range * plate offset) instead - same effect as setting every row's skip_sigmoid=true in sc_channel_map, without needing to edit the file. Has no effect in dynamic-range-only mode (sigmoid fitting is already skipped there, since it needs control images to fit against)."
+        },
+        "sc_skip_debris_removal": {
+          "type": "boolean",
+          "default": false,
+          "description": "Overrides the debris-removal feature selection (see sc_debris_max_pct/sc_debris_min_ratio): always use the bare (non-debris-removed) image feature for sigmoid fitting, even on images whose debris QC passes."
+        },
+        "sc_offset_mode": {
+          "type": "string",
+          "default": "well",
+          "enum": ["well", "cell"],
+          "description": "How each plate's control mean is estimated for the plate offset. 'well' (default) averages within each control well first, then across well means - the well is the experimental unit (sc_control_list defines controls per well), so cells within a well are pseudoreplicates rather than independent samples of the plate's brightness. Whenever wells genuinely differ (seeding density, edge effects, pipetting, position) this is the lower-variance estimator, and the advantage grows as cell counts become unequal, since a single dense well can otherwise dominate the plate mean and feed that bias straight into plate_offset. 'cell' pools every control cell on the plate, implicitly weighting by cell count - the original behaviour, kept for reproducing pre-existing scaling factors. The mode is recorded in scaling_index.tsv and consensus_scaling_factors refuses to pool indices whose modes disagree."
+        },
+        "sc_offset_min_cells_per_well": {
+          "type": "integer",
+          "default": 10,
+          "minimum": 0,
+          "description": "Control wells with fewer cells than this are dropped from the plate offset mean. Only applies to sc_offset_mode='well', where a well with a handful of cells would otherwise carry the same weight as one with thousands. Wells dropped this way are reported in scaling_warnings.tsv."
+        },
+        "sc_reference_scaling_index": {
+          "type": "string",
+          "description": "One or more previous batches' scaling_index.tsv (comma separated, same convention as rn_manifest_well). When set, consensus_scaling_factors pools them with this batch's own index and recomputes the scaling factors over the combined plate set, making the output dynamic range comparable across batches. The pooled recompute reproduces exactly what a single run over all the pooled plates would have produced - it is NOT an average of the per-batch factors, which would be meaningless, since each batch's base_scale carries its own plate-offset anchor (base_scale = m * k, where m is that batch's dimmest control mean and k its saturation per unit control brightness). The current batch always participates in the pool, so the factors can only grow to accommodate it and nothing clips; a warning is raised when this batch is the one setting the scale, i.e. it is brighter per unit control than every reference. Outputs land in rr__scaling/consensus (scaling_index.tsv, scaling_factors.txt, consensus_diagnostics.tsv, scaling_warnings.tsv, plus pass-through sigmoid files) and supersede those in rr__scaling. Requires sc_autoscale.",
+          "format": "file-path",
+          "mimetype": "text/tab-separated-values"
+        },
+        "rn_stop_after_scaling_factors": {
+          "type": "boolean",
+          "default": false,
+          "description": "Stop the run once the scaling factors exist. Skips rescale, cellcrops and cellprofiler - the storage and compute heavy steps - but still finalizes the unscaled images, measures them, derives the scaling factors and renders the full QC report, including Tab 6 (scaling factors) and the debris/decon sample images, all of which read the unscaled images anyway. Intended for the two-step cross-batch workflow: run each batch with this set to characterise it cheaply, then re-run with sc_reference_scaling_index pointing at the other batches' indices. Requires sc_autoscale, and cannot be combined with sc_scale_in_finalize (which scales inside finalize, leaving no unscaled images to measure)."
+        },
+        "sc_debris_max_pct": {
+          "type": "number",
+          "default": 10.0,
+          "description": "Max ch<N>__debris_percentage for an image to count as clean. Used by Tab 7 (debris) in the QC report's no_debris/debris/unusually_high_debris classification (an image above this, whose threshold does separate debris from background, is classed \"unusually_high_debris\" rather than \"debris\" - see sc_debris_min_ratio), and by calculate_scaling_factors (sc_autoscale) to decide, per image, whether to use that image's debris-removed feature variant for sigmoid fitting - see sc_skip_debris_removal. Experiment-specific - tune per run."
+        },
+        "sc_debris_min_ratio": {
+          "type": "number",
+          "default": 2,
+          "description": "Min ch<N>__threshold_mean_ratio for the threshold to separate debris from background - below this it sits too close to the background mean, which suggests there is no debris to find, so the image is classed \"no_debris\" and its debris_percentage is not used. Used by Tab 7 (debris) in the QC report's no_debris/debris/unusually_high_debris classification (see sc_debris_max_pct) and by calculate_scaling_factors (sc_autoscale) - see sc_debris_max_pct. Experiment-specific - tune per run."
+        },
+        "sc_debris_method": {
+          "type": "string",
+          "default": "Otsu_log",
+          "description": "Thresholding method measure_intensity uses to call debris (pixels above the threshold outside the cell mask). One of 'MCE', 'Otsu', 'Otsu_log' or 'Qxx' (a percentile, e.g. 'Q99'). Also used by the QC report's debris overlays (Tab 7) so they match what was measured."
+        },
+        "sc_cellmask_expansion": {
+          "type": "integer",
+          "default": 0,
+          "minimum": 0,
+          "description": "Pixels to expand the cell mask by before calling debris in measure_intensity, so signal right at the cell edge isn't counted as debris. Also used by the QC report's debris overlays (Tab 7)."
+        },
+        "sc_scale_in_finalize": {
+          "type": "boolean",
+          "default": false,
+          "description": "When scaling is enabled (sc_autoscale or sc_manualscale), controls whether finalize applies it directly (writing straight to processed_images/scaled) or defers to a separate rescale pass that reads processed_images/unscaled. false (default): finalize writes processed_images/unscaled and can run without waiting on scaling factors; rescale then produces processed_images/scaled from that. Keeps an unscaled artifact around and maximizes parallelism. true: finalize waits on scaling factors and writes processed_images/scaled directly, skipping the extra read/write pass; requires sc_manualscale and cannot be combined with sc_autoscale. No effect if scaling is disabled."
+        },
+        "sc_publish_unscaled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Publish the unscaled processed images (rr__processed_images/unscaled) written by finalize when sc_scale_in_finalize is false. Disabling this saves storage - the unscaled images are still written to the work directory and used internally (e.g. by rescale), just not copied into rn_publish_dir. No effect when sc_scale_in_finalize is true, since finalize then writes straight to processed_images/scaled instead."
         }
       }
     },
@@ -445,79 +547,109 @@
         "cpr_container": {
           "type": "string",
           "description": "Container for the cellprofiler enviroment"
+        },
+        "cpr_publish_features_per_well": {
+          "type": "boolean",
+          "default": false,
+          "description": "Publish CellProfiler feature outputs (rr__features/cellprofiler), written by either the cellprofiler process (cached-images path, rn_cache_images=true) or finalize_and_cellprofiler (combined, non-cached path, rn_cache_images=false) - whichever one actually runs."
+        },
+        "cpr_run_concat": {
+          "type": "boolean",
+          "default": true,
+          "description": "Aggregate each plate's per-well CellProfiler zips into one cell-level and one image-level parquet file (rr__features/cellprofiler_concat). Requires cpr_no_zip=false - each well's zip is self-contained, which loose per-well .txt files are not once staged together for a whole plate."
+        },
+        "cpr_merge_strategy": {
+          "type": "string",
+          "default": "mean",
+          "description": "How to aggregate a child object's numeric columns onto its parent cell when it has a 1:many relationship (e.g. several nucleoli per cell). One of 'mean', 'median', 'sum'. Categorical (non-numeric) columns instead keep the shared value if every child row agrees, or NA if they disagree."
+        },
+        "cpr_parent_col": {
+          "type": "string",
+          "default": "Parent_cell",
+          "description": "Column used to match a child object row to its parent cell (e.g. CellProfiler's RelateObjects module writes this as Parent_<parent object name>)."
+        },
+        "cpr_child_pattern": {
+          "type": "string",
+          "default": "^.*_([a-zA-Z]+\\d*)\\.txt$",
+          "description": "Regex identifying a CellProfiler output file as a child object to merge onto the parent cell - the first capture group is used as the object's name. Matches everything except _cell.txt, _Image.txt, _Experiment.txt and _Object relationships.txt, which are handled separately."
         }
       }
     },
-    "subcell": {
-      "title": "SubCell",
+    "qc": {
+      "title": "QC report",
       "type": "object",
       "description": "",
       "default": "",
       "properties": {
-        "sc_label": {
-          "type": "string",
-          "default": "gpu_short",
-          "description": "Resource label for subcell",
-          "hidden": true
-        },
-        "sc_gpu": {
+        "qc_run": {
           "type": "boolean",
           "default": true,
-          "description": "Should GPU be used, make sure to set sc_label to gpu_<x>",
-          "hidden": true
+          "description": "Run the QC report subworkflow. Requires rn_cache_images=true, since it reads the measure_intensity parquet output produced inside finalize_images. Tab 1 (general QC) is always shown; tabs 2, 5, 7 (registration, intensities, debris) appear whenever their source columns are present in the measurements; tabs 3, 4, 6 (flatfield, decon, scaling) only appear if the corresponding optional pipeline stage actually ran."
         },
-        "sc_dont_mask": {
-          "type": "boolean",
-          "description": "Should the cell crops not be masked by the cell object prior to embedding",
-          "hidden": true
-        },
-        "sc_conda_env": {
+        "qc_label": {
           "type": "string",
-          "description": "Subcell conda env path",
-          "hidden": true
+          "default": "normal",
+          "description": "Resource label for the QC report's own processes (selecting/rendering debris samples and building the final HTML) - these previously hardcoded the \"tiny\" label, which is undersized once real images/masks are actually being loaded."
         },
-        "sc_dl_conda_env": {
-          "type": "string",
-          "description": "Subcell model download conda env path",
-          "hidden": true
-        },
-        "sc_model_ref_channels": {
-          "type": "string",
-          "default": "rybg",
-          "description": "Subcell model reference channels string like \"rybg\"",
-          "hidden": true
-        },
-        "sc_model": {
-          "type": "string",
-          "default": "mae_contrast_supcon_model",
-          "description": "Subcell model string like \"mae_contrast_supcon_model\"",
-          "hidden": true
-        },
-        "sc_channels": {
-          "type": "string",
-          "description": "Channels to find localization for should be string '<name>=<channel> <name>=<channel>'",
-          "hidden": true
-        },
-        "sc_nucl": {
+        "qc_n_sample_registration": {
           "type": "integer",
-          "description": "Nucleus channel",
-          "hidden": true
+          "default": 10,
+          "description": "Number of registration images shown (click-through) in Tab 2, PER GROUP - Tab 2 shows the worst- and best-aligning fields separately, so 10 means 20 images. Fields are ranked by the percentage of their cells whose registration correlation clears sc_registration_thresh, so the examples are the actual extremes rather than a random sample."
         },
-        "sc_tub": {
+        "qc_min_cells_registration": {
           "type": "integer",
-          "description": "Tubulin channel",
-          "hidden": true
+          "default": 10,
+          "description": "Minimum segmented cells a field needs before it is eligible as a Tab 2 registration example. A field with 3 cells, one of which aligns, scores 33% and would otherwise crowd the worst-aligning list with sparse fields rather than genuine misalignment."
         },
-        "sc_er": {
+        "qc_n_sample_decon": {
           "type": "integer",
-          "description": "Endoplasmic reticulum channel",
-          "hidden": true
+          "default": 10,
+          "description": "Number of fields used to build the before/after decon comparison images in Tab 4. The most cell-dense fields are picked (one field per well, spread across plates) - decon's effect can't be judged on a sparse field."
         },
-        "sc_scale": {
+        "qc_decon_crop_pct": {
           "type": "number",
-          "default": 1.8625,
-          "description": "Scale factor to get pixel size to 80nm. In Phenix 1px=149nm at 40x, so sc_scale=149/80. TODO set properly using physical pixel size attribute if available",
-          "hidden": true
+          "default": 25,
+          "description": "Center crop applied to each Tab 4 before/after decon image, as a % of the original width/height (100 = no crop). Decon's effect is often too subtle to see when the whole field is squeezed into a small QC thumbnail, so zooming into the middle of the field makes it easier to spot."
+        },
+        "qc_plate_format": {
+          "type": "string",
+          "default": "auto",
+          "enum": ["auto", "24", "96", "384", "1536"],
+          "description": "Plate format used to lay out the Tab 1/5 per-plate heatmaps. 'auto' infers the format from the max row/col seen in the data; set explicitly to override."
+        },
+        "qc_n_sample_debris": {
+          "type": "integer",
+          "default": 10,
+          "description": "Number of highest-debris images (per channel, by debris_percentage) rendered as clickable examples in Tab 7"
+        },
+        "qc_min_cells_per_well": {
+          "type": "integer",
+          "default": 50,
+          "description": "FAIL a well in rr__qc/well_qc.tsv when it has fewer segmented cells than this. Independent of qc_min_cells_registration (field eligibility for registration examples) and sc_offset_min_cells_per_well (dropping sparse control wells from the plate-offset mean), which serve other steps."
+        },
+        "qc_min_pct_registered": {
+          "type": "number",
+          "default": 25,
+          "description": "FAIL a well when fewer than this percent of its cells clear sc_registration_thresh in every registration correlation column - the same rule filter_registration_correlation applies when selecting cells for scaling. Left blank and ignored when the run has no registration columns at all, so a single-cycle run is not penalised."
+        },
+        "qc_min_signal_ratio": {
+          "type": "number",
+          "default": 1.5,
+          "description": "A cell counts as low signal when its qc_signal_stat sits below this multiple of its OWN field's ch<N>__background_mean. Compared per field rather than per well or plate, since background varies field to field."
+        },
+        "qc_max_pct_low_signal": {
+          "type": "number",
+          "default": 25,
+          "description": "WARN a well when more than this percent of its cells are low signal (see qc_min_signal_ratio) in any checked channel. Warn rather than fail, because a dim channel is frequently legitimate - a marker genuinely absent in that well - so it is worth surfacing without failing the well."
+        },
+        "qc_signal_stat": {
+          "type": "string",
+          "default": "q95",
+          "description": "Per-cell statistic compared against the field background in the intensity check (e.g. median, mean). Must be a stat measure_intensity actually computes, i.e. a ch<N>__<stat> column."
+        },
+        "qc_intensity_skip_channels": {
+          "type": "string",
+          "description": "Comma-separated 0-indexed final channels to leave out of the intensity check, e.g. brightfield, where 'above background' is not a meaningful notion. Null checks every channel that has a background_mean measurement."
         }
       }
     }
@@ -548,7 +680,7 @@
       "$ref": "#/$defs/cellprofiler"
     },
     {
-      "$ref": "#/$defs/subcell"
+      "$ref": "#/$defs/qc"
     }
   ]
 }
