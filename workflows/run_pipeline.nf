@@ -22,8 +22,7 @@ workflow run_pipeline {
 
     main:
 
-        // -------------
-        -----------------------------------------------
+        // ------------------------------------------------------------
         // Check parameters
         if (params.rn_skip_checks) {
             log.warn("Skipping parameter checks")
