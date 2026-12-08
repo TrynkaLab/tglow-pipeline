@@ -219,7 +219,7 @@ workflow run_pipeline {
             finalize_in = finalize_in.map{ row ->
                 def well_dirs = wellToPath(image_dir_file.toString(), row[1], row[6])
                 def registration = (row[7].fileName.name == "NO_REGISTRATION") ? [] : [row[7]]
-                row + [well_dirs, pathFingerprint(well_dirs + [row[3]].flatten() + [row[4]].flatten() + registration)]
+                row.toList() + [well_dirs, pathFingerprint(well_dirs + [row[3]].flatten() + [row[4]].flatten() + registration)]
             }
         }
         
