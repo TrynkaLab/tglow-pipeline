@@ -7,6 +7,7 @@ from scipy.ndimage import center_of_mass
 import os
 import pandas as pd
 import glob
+import re
 import yaml  # For reading the config file
 import h5py
 import argparse
@@ -49,7 +50,7 @@ class CellSampler:
         self.nuclear_registration = nucl_mask_dir is not None
     
         # Main processing loop      
-        self.image_reader = AICSImageReader(image_dir,  pattern="*.ome.tiff")
+        self.image_reader = AICSImageReader(image_dir)
         self.cell_mask_reader = AICSImageReader(cell_mask_dir,  pattern=cell_mask_pattern)
         
         if nucl_mask_dir is not None:
@@ -261,9 +262,10 @@ if __name__ == "__main__":
     sampler = CellSampler(args.output,args.input, args.cell_mask_dir, args.ref_channel, args.qry_channels, args.nucl_mask_dir,  args.cell_mask_pattern, args.nucl_mask_pattern)
 
     well_dfs = []
-    for imagename in glob.glob(os.path.join(args.input, iq.plate, iq.get_row_letter(), iq.col, '*.ome.tiff')):
-        # Get image id
-        field = imagename.split('/')[-1].split('.ome.tiff')[0].split('/')[-1]
+    well_dir = os.path.join(args.input, iq.plate, iq.get_row_letter(), iq.col)
+    for imagename in sorted(glob.glob(os.path.join(well_dir, '*.ome.tiff')) + glob.glob(os.path.join(well_dir, '*.ome.tif'))):
+        # Get image id - the file name without its .ome.tiff / .ome.tif extension
+        field = re.sub(r"\.ome\.tiff?$", "", os.path.basename(imagename))
         iq.field = field
         log.info(f"iq: {iq.to_string()}")
         field_df = sampler.sample_imageset(iq, int(args.max_per_field), args.csv_per_field)

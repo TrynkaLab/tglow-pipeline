@@ -41,7 +41,8 @@ workflow stage {
             manifests_in = prepped_manifest.manifest
             
         } else {
-            manifests_in = Channel.from(params.rn_manifest_well)
+            // Comma-separated list of well manifests, same as run_pipeline (subworkflows/setup.nf)
+            manifests_in = Channel.from(params.rn_manifest_well.split(','))
         }
         
         well_channel = manifests_in.flatMap{ manifest_path -> file(manifest_path).splitCsv(header:["well", "row", "col", "plate", "index_xml"], sep:"\t") }

@@ -4,7 +4,7 @@
 # Every process below already ships a `stub:` block (see processes/*.nf) which
 # just touches placeholder outputs instead of running the real script.
 #
-# Usage: ./stub_run.sh [stage|run_pipeline]   (default: run_pipeline)
+# Usage: [STUB_NO_NUCL=1] ./stub_run.sh [stage|run_pipeline]   (default: run_pipeline)
 
 prev_wd="$(pwd)"
 
@@ -30,9 +30,15 @@ touch "$STUB_DIR/dummy_psf.tif"
 
 # Core manifest: one plate, nucleus=0 & cell=1 (so cellpose has something to
 # key off), everything else disabled ("none"). Channels are 0-indexed.
+# STUB_NO_NUCL=1 sets PLATE1's (the segmented reference plate) cp_nucl_channel to
+# none, to exercise Cellpose without a nucleus channel (the NO_NUCL_MASK path).
+PLATE1_NUCL=0
+if [[ "${STUB_NO_NUCL:-0}" == "1" ]]; then
+    PLATE1_NUCL=none
+fi
 cat > "$STUB_DIR/manifest.tsv" <<EOF
 plate	index_xml	ff_channels	cp_nucl_channel	cp_cell_channel	dc_psfs	mask_channels
-PLATE1	dummy_index.xml	0	0	1	0=$STUB_DIR/dummy_psf.tif	none
+PLATE1	dummy_index.xml	0	$PLATE1_NUCL	1	0=$STUB_DIR/dummy_psf.tif	none
 PLATE2	dummy_index.xml	0	0	1	0=$STUB_DIR/dummy_psf.tif	none
 EOF
 touch "$STUB_DIR/dummy_index.xml"

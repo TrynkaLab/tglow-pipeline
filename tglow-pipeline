@@ -73,7 +73,7 @@ prefix="$(timestamp_folder_name)"
 mkdir -p logs/${prefix}
     
 # Source your nextflow installation here
-module load HGI/common/nextflow/26.04
+module load HGI/common/nextflow/26.11.0-edge
  
 export HTTP_PROXY='http://wwwcache.sanger.ac.uk:3128'
 export HTTPS_PROXY='http://wwwcache.sanger.ac.uk:3128'
@@ -88,7 +88,7 @@ export NXF_ANSI_LOG=true
 # General Nextflow variables #
  
 # Nextflow version, change depending on installation you use
-export NXF_VER=26.04.0
+export NXF_VER=26.11.0-edge
  
 # Singularity cache folder to use
 # Currently doesn't use signularity, but will do in the future

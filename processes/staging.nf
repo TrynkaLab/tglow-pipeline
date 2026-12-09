@@ -41,6 +41,7 @@ process fetch_raw {
 process prepare_manifest {
     label 'tiny_img'
     conda params.rn_conda_env
+    container params.rn_container
     storeDir { "${params.rn_image_dir}/${plate}" }
     
     input:
@@ -49,6 +50,9 @@ process prepare_manifest {
         path "manifest.tsv", emit: manifest
         tuple val(plate), path("Index.*xml"), path("Index.json"), path("acquisition_info.txt"), emit: metadata
     script:
+        // Copy to a fixed name so the Index.*xml output matches whatever the source file is
+        // called (e.g. P1_Index.xml). Operetta exports are Index.idx.xml, Phenix Index.xml
+        def xml_name = index_xml.toString().toLowerCase().endsWith(".idx.xml") ? "Index.idx.xml" : "Index.xml"
         cmd =
         """
         parse_xml.py \
@@ -56,8 +60,8 @@ process prepare_manifest {
         --output_path ./ \
         --to_manifest \
         --update_name $plate
-        
-        cp '$index_xml' ./
+
+        cp '$index_xml' ./${xml_name}
         """
         cmd
     
@@ -81,6 +85,7 @@ process parse_fieldmatrix {
     
     label 'normal'
     conda params.rn_conda_env
+    container params.rn_container
     storeDir { "${params.rn_image_dir}/${plate}" }
     
     input:

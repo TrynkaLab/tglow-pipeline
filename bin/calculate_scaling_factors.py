@@ -236,7 +236,9 @@ def resolve_image_feature(image_df, feature, debris_min_ratio, debris_max_pct, s
     if ratio_col not in image_df.columns or pct_col not in image_df.columns:
         return bare
 
-    passes = (image_df[ratio_col] >= debris_min_ratio) & (image_df[pct_col] <= debris_max_pct)
+    # Strictly below debris_max_pct, matching the QC report's debris tab, where an image at
+    # debris_max_pct already counts as "unusually high debris"
+    passes = (image_df[ratio_col] >= debris_min_ratio) & (image_df[pct_col] < debris_max_pct)
     return np.where(passes.fillna(False).to_numpy(), image_df[dbrm_feature].to_numpy(), bare)
 
 
@@ -484,6 +486,26 @@ def compute_plate_offsets(scaling_index, channel_map, cell_df, controls, plate_c
 
         plate_means, ncells, nwells = compute_plate_means(
             cur_df, feature, offset_mode, min_cells_per_well, channel, warnings)
+
+        # A plate with no plate mean falls back to plate_offset = 1.0 below, i.e. it is treated
+        # as the dimmest plate. compute_plate_means already warns for plates whose control wells
+        # were all too sparse; warn here for the plates it never saw, so wrong scaling is never
+        # silent. Not for skip_plate_offsets channels, where 1.0 is the intended value
+        if not _to_bool(ch_row.get("skip_plate_offsets")):
+            pop_desc = "" if pd.isna(control_population) else f" (control_population '{control_population}')"
+            plates_with_controls = set(cur_df["plate"])
+            plates_with_values = set(cur_df.dropna(subset=[feature])["plate"])
+            for plate in sorted(set(scaling_index.loc[mask, "ref_plate"].astype(str)) - set(plate_means.index)):
+                if plate not in plates_with_controls:
+                    reason = f"has no control wells{pop_desc}"
+                elif plate not in plates_with_values:
+                    reason = f"has control wells{pop_desc}, but none of their cells have a value for {feature}"
+                else:
+                    continue  # sparse control wells, already warned by compute_plate_means
+                _warn(warnings,
+                      f"channel {channel}: plate {plate} {reason} - plate offset defaults to 1.0, "
+                      f"so it is scaled as the dimmest plate",
+                      category="no_control_wells_for_plate", channel=channel)
 
         if plate_means.empty:
             continue
@@ -875,7 +897,7 @@ def main():
     parser.add_argument("--sigmoid_tol", type=float, default=1e-3, help="Sigmoid tolerance for scale_lower/upper fit")
     parser.add_argument("--skip_debris_removal", action="store_true", help="Always use the bare (non-debris-removed) image feature for sigmoid fitting, ignoring debris_min_ratio/debris_max_pct")
     parser.add_argument("--debris_min_ratio", type=float, default=2.0, help="Minimum ch<N>__threshold_mean_ratio for an image to use that channel's _dbrm feature variant in sigmoid fitting")
-    parser.add_argument("--debris_max_pct", type=float, default=10.0, help="Maximum ch<N>__debris_percentage for an image to use that channel's _dbrm feature variant in sigmoid fitting")
+    parser.add_argument("--debris_max_pct", type=float, default=10.0, help="ch<N>__debris_percentage must be below this for an image to use that channel's _dbrm feature variant in sigmoid fitting")
     parser.add_argument("--uint_max", type=int, default=65535, help="Max value of the raw intensity range, used to put the cell-level dynamic range on a 0-1 scale. Does not apply to the sigmoid fit, which stays in raw intensity units")
     parser.add_argument("--offset_mode", choices=["well", "cell"], default="well",
                         help="How each plate's control mean is estimated for the plate offset. 'well' (default) "

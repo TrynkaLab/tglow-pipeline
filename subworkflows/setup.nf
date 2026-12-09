@@ -1,7 +1,7 @@
 #!/usr/bin/env nextflow
 
 include { index_imagedir } from '../processes/staging.nf'
-include { readBlacklist; buildPlateIndex } from '../lib/utils.nf'
+include { readBlacklist; buildPlateIndex; warnUnindexedWells } from '../lib/utils.nf'
 include { checkParamsBase } from '../lib/checks.nf'
 
 workflow setup {
@@ -86,6 +86,8 @@ workflow setup {
         // Loop over previously generated manifests assuming stage has been run
         if (params.rn_manifest_well == null) {
             manifests_in = index_imagedir(params.rn_image_dir, file(params.rn_image_dir), manifest.map{row -> row.plate}.unique())
+                // The manifest is cached (storeDir), so flag wells added to the folder since
+                .map{ manifest_path -> warnUnindexedWells(manifest_path); manifest_path }
         } else {
             manifests_in = Channel.from(params.rn_manifest_well.split(','))
         }

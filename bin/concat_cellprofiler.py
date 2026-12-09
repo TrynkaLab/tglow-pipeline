@@ -200,8 +200,15 @@ def merge_child_object(cells, cur, obj, parent_col, merge_strategy, zip_path):
     return cells.merge(agg.reset_index(), how="left", on="_merge_key")
 
 
-def process_well(zip_path, plate, well, plate_id, parent_col, child_pattern, merge_strategy):
-    """Return (cells_df, image_df) for one well, or (None, None) if it has nothing usable."""
+def process_well(zip_path, plate, well, plate_id, parent_col, child_pattern, merge_strategy, skipped=None):
+    """Return (cells_df, image_df) for one well, or (None, None) if it has nothing usable.
+
+    A child object whose file has no `parent_col` column (e.g. an accidentally exported
+    cell_raw, which the child pattern reads as object 'raw') is skipped with a warning
+    rather than failing the plate; (well, obj, member) is appended to `skipped` when given.
+    If no child object has the column, --parent_col itself is most likely wrong, so that
+    still fails - otherwise every child object's features would be dropped silently.
+    """
 
     fileset_id = f"{plate_id}_{well}"
 
@@ -234,8 +241,30 @@ def process_well(zip_path, plate, well, plate_id, parent_col, child_pattern, mer
         cells.columns = [f"cell_{c}" for c in cells.columns]
         cells["_merge_key"] = id_key(cells["cell_ImageNumber"], cells["cell_ObjectNumber"])
 
-        for obj, member in sorted(child_members.items()):
-            cur = read_member(zf, member)
+        children = {obj: (member, read_member(zf, member)) for obj, member in child_members.items()}
+
+        # Files with no header at all are handled (and warned about) by merge_child_object,
+        # so only objects that have columns count towards the parent_col check
+        with_header = {obj for obj, (_, cur) in children.items() if len(cur.columns) > 0}
+        no_parent = {obj for obj in with_header if parent_col not in children[obj][1].columns}
+
+        if with_header and no_parent == with_header:
+            raise ValueError(
+                f"{zip_path}: none of the child objects ({', '.join(sorted(with_header))}) have a "
+                f"'{parent_col}' column - --parent_col (cpr_parent_col) is probably wrong for this "
+                f"CellProfiler pipeline, or the pipeline doesn't relate child objects to cells."
+            )
+
+        for obj, (member, cur) in sorted(children.items()):
+            if obj in no_parent:
+                log.warning(
+                    f"{zip_path}: child object '{obj}' (file '{member}') has no '{parent_col}' "
+                    f"column - skipping it; its features are not in the parquet. If it shouldn't "
+                    f"be exported, remove it from the CellProfiler export, or adjust cpr_child_pattern."
+                )
+                if skipped is not None:
+                    skipped.append((well, obj, member))
+                continue
             cells = merge_child_object(cells, cur, obj, parent_col, merge_strategy, zip_path)
 
     cells = cells.drop(columns=["_merge_key"])
@@ -260,6 +289,7 @@ def main(args):
 
     cells_parts = []
     image_parts = []
+    skipped = []
 
     for well_idx, zip_path in enumerate(zip_paths, start=1):
         well = parse_well_from_zipname(zip_path, args.plate)
@@ -267,12 +297,23 @@ def main(args):
 
         cells, image = process_well(
             zip_path, args.plate, well, args.plate_id,
-            args.parent_col, args.child_pattern, args.merge_strategy
+            args.parent_col, args.child_pattern, args.merge_strategy, skipped
         )
         if cells is not None:
             cells_parts.append(cells)
         if image is not None:
             image_parts.append(image)
+
+    # Summarise skipped child objects once, so they aren't lost among the per-well log lines
+    if skipped:
+        by_obj = {}
+        for well, obj, member in skipped:
+            by_obj.setdefault((obj, os.path.basename(member)), []).append(well)
+        for (obj, member), wells in sorted(by_obj.items()):
+            log.warning(
+                f"Plate {args.plate}: skipped child object '{obj}' (file '{member}', no "
+                f"'{args.parent_col}' column) in {len(wells)}/{len(zip_paths)} well(s): {', '.join(wells)}"
+            )
 
     if not cells_parts:
         log.warning(f"No wells produced any cell rows for plate {args.plate}")

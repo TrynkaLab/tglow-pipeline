@@ -413,6 +413,47 @@ def validateChannelMapControlPopulations(String channelMapPath, String controlLi
 }
 
 
+// Rows of a headered TSV as maps of column name -> value (null for a missing trailing field).
+// Blank lines are skipped. A top-level function rather than a local closure, which Nextflow's
+// strict syntax doesn't let you call like a function
+def readTsv(String path) {
+    def lines = new File(path).readLines().findAll { !it.trim().isEmpty() }
+    if (lines.isEmpty()) return []
+    def header = lines[0].split('\t', -1)*.trim()
+    return lines.drop(1).collect { line ->
+        def fields = line.split('\t', -1)*.trim()
+        header.withIndex().collectEntries { name, i -> [(name): i < fields.size() ? fields[i] : null] }
+    }
+}
+
+
+// Control list (sc_control_list) x scaled plates - a plate with no control wells at all gets
+// plate_offset = 1.0 in calculate_scaling_factors, i.e. it is scaled as the dimmest plate.
+// Only checked when some channel_map row uses plate offsets (a plate_offset_feature and no
+// truthy skip_plate_offsets). The scaled plates are the registration reference plates when
+// registrationPath is given (query plates are merged into them), else every manifest plate.
+// This only catches plates missing from the control list entirely; wells that exist but
+// match no control_population still only show up in scaling_warnings.tsv.
+def validateControlListCoversPlates(String manifestPath, String registrationPath, String channelMapPath, String controlListPath) {
+    def TRUE_VALUES = ["true", "t", "1", "yes", "y"] as Set
+
+    def usesOffsets = readTsv(channelMapPath).any { row ->
+        !isBlankish(row.plate_offset_feature) && !TRUE_VALUES.contains((row.skip_plate_offsets ?: "").toLowerCase())
+    }
+    if (!usesOffsets) return []
+
+    def scaledPlates = registrationPath ?
+        readTsv(registrationPath).collect { it.reference_plate } :
+        readTsv(manifestPath).collect { it.plate }
+    def controlPlates = readTsv(controlListPath).collect { it.plate } as Set
+
+    def missing = scaledPlates.findAll { !controlPlates.contains(it) }.unique()
+    if (!missing) return []
+
+    return ["plate(s) ${missing.join(', ')} have no rows in the control list, so they would get no plate offset (1.0, i.e. scaled as the dimmest plate). Add their control wells, or set skip_plate_offsets for the channels that use plate offsets.".toString()]
+}
+
+
 def formatValidationErrors(String label, List errors) {
     if (!errors) return null
     def lines = errors.collect { "  ${it}" }.join('\n')

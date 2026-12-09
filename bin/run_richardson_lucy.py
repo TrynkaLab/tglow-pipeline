@@ -163,8 +163,8 @@ class RunDecon:
                     #cur_decon = cur_decon[pad_len:-pad_len,:,:]
                 else:
                     raise ValueError(f"{self.mode} is not a valid decon mode")
-                
-                log.debug(f"dtype: {cur_decon.dtype} max: {np.max(cur_decon)}")
+
+                self.check_decon(cur_decon, image[channel,:,:,:], field, channel)
             else:
                 log.info(f"NOT deconvoluting field {field} channel {channel}")
                 cur_decon = image[channel,:,:,:]
@@ -186,6 +186,21 @@ class RunDecon:
         self.writer.write_stack(decon, iq, img.channel_names, img.physical_pixel_sizes)
     
         
+    def check_decon(self, decon, raw, field, channel):
+        # clij2-fft prints native (OpenCL) errors but doesn't raise them, and returns
+        # its initial guess: a constant image. NaN/inf propagate through min/max, so
+        # this also catches a failed normalisation step without an extra pass.
+        mn = np.min(decon)
+        mx = np.max(decon)
+        log.debug(f"dtype: {decon.dtype} min: {mn} max: {mx}")
+
+        if not (np.isfinite(mn) and np.isfinite(mx)):
+            raise RuntimeError(f"Deconvolution of field {field} channel {channel} returned non-finite values (min: {mn}, max: {mx}). "
+                               "The decon library most likely failed, check stdout for 'Runtime error'.")
+        if mn == mx and np.min(raw) != np.max(raw):
+            raise RuntimeError(f"Deconvolution of field {field} channel {channel} returned a constant image ({mx}) from a non-constant input. "
+                               "The decon library most likely failed (e.g. clij2-fft could not create an OpenCL context), check stdout for 'Runtime error'.")
+
     def deconvolute_clij2(self, image, channel):
     
         psf = self.psfs[channel]

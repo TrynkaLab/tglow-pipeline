@@ -33,7 +33,7 @@ process cellpose {
         --model ${params.cp_model}\
         """
 
-        if (manifest.cp_nucl_channel >= 0) {
+        if (manifest.cp_nucl_channel != "none") {
             cmd +=
             """ \
             --nucl_channel ${manifest.cp_nucl_channel} \
@@ -82,20 +82,25 @@ process cellpose {
         // matched turns into a pain
         // If its stupid and it works, it is not stupid, hopefully in future, nextflow
         // will deal better with optional files or just accept null for file objects
-        if (manifest.cp_nucl_channel < 0) {
-            cmd += 
+        // The name must match the nucl_mask output glob (ch${cp_nucl_channel} -> chnone)
+        // and start with NO_NUCL_MASK, which finalize and cellprofiler check for.
+        if (manifest.cp_nucl_channel == "none") {
+            cmd +=
             """
-            
-            touch ${well.relpath}/NO_NUCL_MASK_nucl_mask_ch${manifest.cp_nucl_channel}_dummy.tif
+
+            touch ${well.relpath}/NO_NUCL_MASK_nucl_mask_chnone_dummy.tif
             """
-        
+
         }
         cmd
     stub:
+        def nucl_file = (manifest.cp_nucl_channel == "none") ?
+            "NO_NUCL_MASK_nucl_mask_chnone_dummy.tif" :
+            "1_nucl_mask_d30_ch${manifest.cp_nucl_channel}_cp_masks.tiff"
         """
         mkdir -p "${well.relpath}"
         cd "${well.relpath}"
         touch 1_cell_mask_d38_ch${manifest.cp_cell_channel}_cp_masks.tiff
-        touch 1_nucl_mask_d30_ch${manifest.cp_nucl_channel}_cp_masks.tiff
+        touch ${nucl_file}
         """
 }

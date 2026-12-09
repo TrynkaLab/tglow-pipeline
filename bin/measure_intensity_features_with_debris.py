@@ -1066,7 +1066,7 @@ def measure_well(
     os.makedirs(well_output_dir, exist_ok=True)
 
     # 2. Read image and masks
-    image_reader = AICSImageReader(path, pattern="*.ome.tiff")
+    image_reader = AICSImageReader(path)
     if not image_reader.images:
             warnings.warn(f"No images were found/indexed in: {path}")
 

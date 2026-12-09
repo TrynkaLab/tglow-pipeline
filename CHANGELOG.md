@@ -1,3 +1,43 @@
+# Unreleased
+
+## Breaking changes
+- **Removed the `ff_channels` parameter.** Setting it silently switched flatfield estimation off, and the override never built valid inputs. Set flatfield channels per plate with the manifest's `ff_channels` column instead. Passing `--ff_channels` is now rejected at startup as an unrecognised parameter.
+
+- **Finalize re-runs once on the first `-resume` after upgrading.** Finalize (and `finalize_and_cellprofiler`) now also key their cache on the files inside the flatfield folders (see Fixes), which changes the cache key of every existing finalize task. Everything after finalize re-runs too; `storeDir` steps (flatfields, decon, masks, registration) are reused.
+
+- **`cpr_plugins` now defaults to `null` (no plugins).** The old default, `$projectDir/bin/cellprofiler/plugins`, never existed. If you keep plugins there, pass `--cpr_plugins` explicitly. A `cpr_plugins` path that doesn't exist is now a startup error instead of a warning. CellProfiler tasks re-run once on the first `-resume` after upgrading, because `--plugins-directory` is no longer in their command.
+
+## Installation & dependencies
+- The `tglow-pipeline` launcher now loads Nextflow `26.11.0-edge` (`module load HGI/common/nextflow/26.11.0-edge`, `NXF_VER=26.11.0-edge`) instead of 26.04.0. If you run with your own Nextflow installation, change both lines in the launcher.
+- Requires tglow-core 0.2.1 (`environment.yml` pins `tglow-core==0.2.1`).
+
+## Fixes
+- Deconvolution: when clij2-fft fails inside its native code (e.g. it can't create an OpenCL context, which prints `Runtime error: ret returned -9999 ...`), the task now fails and is retried. Before, clij2-fft returned its starting guess, a constant image, and the task stored it as a success. A deconvolved channel that comes back constant from a non-constant input, or with NaN/inf values, now raises an error. Decon outputs written before this fix are not re-checked: delete affected wells from `rn_decon_dir` by hand.
+- Changed flatfields are now picked up by finalize on `-resume`. Previously, on the LSF profiles (`cache 'lenient'`), a regenerated or hand-replaced flatfield kept the old results silently. The QC report's flatfield tab is refreshed in the same cases.
+- A scaled plate with no control wells no longer gets `plate_offset = 1.0` silently. If it is missing from `sc_control_list` altogether, the run now fails at startup (when any channel uses plate offsets). If its control wells match no `control_population`, or their cells have no value for the feature, a `no_control_wells_for_plate` warning goes to `scaling_warnings.tsv`.
+- CellProfiler aggregation: a child object without a `Parent_cell` (`cpr_parent_col`) column, such as an accidentally exported `cell_raw`, is now skipped with a warning instead of failing the whole plate. A per-plate summary lists the skipped objects and wells. If no child object has the column, the plate still fails, because `cpr_parent_col` is then most likely wrong.
+- Self-staged image folders (`rn_image_dir` without `stage`): images ending in `.ome.tif` are now read as well as `.ome.tiff`. **Requires the next tglow-core release**; with tglow-core 0.2.0 only `.ome.tiff` is read, as before.
+- 1536-well plates (rows Z and AA–AF) now work in `stage` and `run_pipeline`. Before, any well in row Z or later failed in staging, indexing and every step that converts well ids to rows. **Requires tglow-core 0.2.1**, where the fix is.
+- Self-staged image folders: wells with images on disk that are missing from the plate's cached `manifest.tsv` (e.g. added after the first run) now get a startup warning that names them and says how to re-index.
+- QC report, Scaling factors tab: with `sc_autoscale` plus manual `sc_scale_slope` / `sc_scale_bias`, the tab now warns that the sigmoid curves it draws are the fitted ones, not the manual ones applied to the images. The manual file names are listed in the tab's settings.
+- Scaling and the QC report now agree on the debris boundary. An image with `debris_percentage` exactly at `sc_debris_max_pct` no longer counts as clean for sigmoid fitting (it was already "unusually high debris" in the QC report).
+- `qc_decon_samples` now uses `qc_label` like the other QC processes. It used `sc_label` before; both default to `normal`.
+- The `rn_conda_env` and `cpr_conda_env` defaults in the parameter schema (shown by `--help`) now match `nextflow.config`.
+- The Slurm config is now an example, `conf/examples/slurm.config`, used with `-c` rather than as a profile (`-profile slurm` never existed). It now overrides the LSF queues and GPU `clusterOptions` from `conf/processes.config`, which made Slurm GPU jobs fail on submit.
+- `prepare_manifest` and `parse_fieldmatrix` (`stage`) now use `rn_container`, like the other processes. Before, with Conda disabled they ran without any environment unless `process.container` was set.
+- `stage` now accepts a comma-separated list of `rn_manifest_well` files, like `run_pipeline`.
+- Parameter descriptions (`--help` and the Parameters page) brought up to date: `rn_cache_images`, `cp_run`, `dc_clip_max` (formula no longer garbled), `qc_plate_format`, `rn_manifest_well` (file format), `qc_run`. QC report tabs are now referred to by name instead of number.
+- `workflow` is now marked as required in the parameter schema and `--help`.
+- `stage`: `index_xml` files no longer need to be named `Index.xml` / `Index.idx.xml`. Other names (e.g. `P1_Index.xml`) used to fail `prepare_manifest` on a missing output.
+- With `dc_run = true`, a plate with `dc_psfs = none` is now rejected at startup. Before, the plate was silently dropped from segmentation and finalize (or, with registration, finalize waited forever). Deconvolution can't be skipped per plate; to deconvolve only some channels, list just those in `dc_psfs`.
+- `cp_nucl_channel = none` no longer crashes segmentation; Cellpose runs without a nucleus channel as documented. The stub run covers this with `STUB_NO_NUCL=1 ./stub_run.sh`.
+
+## Minor changes
+These need tglow-core 0.2.1, where the QC report code is.
+- QC report, Registration tab: a heatmap per plate shows the percentage of each well's cells that pass registration QC (`sc_registration_thresh`), on a fixed 0–100% scale.
+- QC report, Scaling factors tab: wells marked `fail` in the Well QC table that still contributed to the scaling factors are now listed as warnings: `qc_failed_wells_used` for wells whose registered cells went into the dynamic range, and `qc_failed_control_wells` for control wells used to fit the sigmoid. Control wells used only for the plate offset are covered by the first warning but not named as controls.
+- `consensus_scaling_factors`: "this batch sets the pooled scale" (`raised_k_overall`) is now an INFO note instead of a warning. It is the expected result for the brightest batch. `scaling_warnings.tsv` has a new `level` column (`warning` or `info`), and the QC report's warnings panel shows the level and only uses warning styling when something is an actual warning.
+
 # Version 0.2.0 (08-12-2026)
 
 ## Breaking changes
@@ -26,7 +66,7 @@ Existing manifests and channel maps must be updated before running this version.
   - `*_feature` columns now take just the statistic (e.g. `max`); `update_channel_map` adds the channel prefix. A full name (e.g. `ch0__background_mean`) still works for pointing at another channel.
   - New optional `sigmoid_from_channel` column reuses another row's sigmoid. Useful for `:in`/`:ex` masked channels, where the background is zeroed.
 - `update_channel_map` no longer needs a registration manifest. Without one, it uses the plates' `cp_nucl_channel` (which must agree), falling back to channel 0 with a warning.
-- New outputs: `scaling_warnings.tsv` (also shown in the QC report) and `sigmoid_inputs.tsv`, which shows the values behind each plate's sigmoid fit as densities in QC Tab 6.
+- New outputs: `scaling_warnings.tsv` (also shown in the QC report) and `sigmoid_inputs.tsv`, which shows the values behind each plate's sigmoid fit as densities in the QC report's Scaling factors tab.
 
 ### QC
 - **New per-well QC table** (`rr__qc/well_qc.tsv`, plus a Well QC tab in the report) with a single verdict per well: blacklisted > fail > warn > pass. Checks:

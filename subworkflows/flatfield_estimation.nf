@@ -1,6 +1,6 @@
 #!/usr/bin/env nextflow
 
-include { parseManifestFlatfields } from '../lib/utils.nf'
+include { parseManifestFlatfields; treeFingerprint } from '../lib/utils.nf'
 include { estimate_flatfield; stage_global_flatfield } from '../processes/flatfields.nf'
 
 workflow flatfield_estimation {
@@ -12,63 +12,58 @@ workflow flatfield_estimation {
         rn_manifest
         rn_manifest_registration
         ff_run
-        ff_channels
         ff_global_flatfield
         plates
     main:
         //------------------------------------------------------------
         // Run estimate_flatfield
         //------------------------------------------------------------
-        // If there is no global overide on flatfield channels, get them from manifest
+        // Flatfield channels come from the manifest's ff_channels column
         def run_flatfield = false
-        if (ff_channels == null) {
-            // Manually parse the manifest to also grab the first record which is hard to do with channels
-            flatfield_channels = parseManifestFlatfields(rn_manifest)
+        // Manually parse the manifest to also grab the first record which is hard to do with channels
+        flatfield_channels = parseManifestFlatfields(rn_manifest)
+                    
+        if (flatfield_channels[0].size() > 0) {run_flatfield = true}
+        
+        // These have the channel already zero indexed
+        flatfield_in = Channel.from(flatfield_channels[0])
+        flatfield_in_global = Channel.from(flatfield_channels[1])
+               
                         
-            if (flatfield_channels[0].size() > 0) {run_flatfield = true}
+        if (rn_manifest_registration) {                
+            // Create a flat [<plate> <cycle>] channel
+            plate_cycle = manifest_registration
+            .map{row -> [row.ref_plate] + row.qry_plates}
+            .flatMap { row -> row.withIndex().collect { item, index ->[item, index] }}
             
-            // These have the channel already zero indexed
-            flatfield_in = Channel.from(flatfield_channels[0])
-            flatfield_in_global = Channel.from(flatfield_channels[1])
-                   
-                            
-            if (rn_manifest_registration) {                
-                // Create a flat [<plate> <cycle>] channel
-                plate_cycle = manifest_registration
-                .map{row -> [row.ref_plate] + row.qry_plates}
-                .flatMap { row -> row.withIndex().collect { item, index ->[item, index] }}
-                
 
-                // Create a channel per cycle <ref_plate> <cycle> [<plate1> <plateN>]
-                // ref_plate here is not the same as ref_plate in the registration, but just indicates where the global flatfield will be saved 
-                 per_cycle = plate_cycle
-                .groupTuple(by:1)
-                .map{row -> tuple(row[0][0], row[1], row[0])}
-                                
-                // key, cycle, plate, plate(s), channel, index xml
-                flatfield_in_global = per_cycle
-                .combine(manifest.map{row -> tuple(row.plate, row)}, by:0)
-                .flatMap{ row -> row[3].ff_channels.collect{channel -> tuple(row[1] + ":" + channel.toString(), row[1], row[2][0], row[2], channel, row[3].index_xml)} }
-                                
-                // These have already been converted to zero indexed
-                flatfield_in = flatfield_in
-                .combine(plate_cycle, by:0)
-                .map{row -> tuple(row[3] + ":" + row[1], row[3], row[0], [row[0]],row[1], row[2])} // key, cycle, plate, plate(s), channel, index xml
-                
-            } else {
-                // No registration: every plate is cycle 0, so one global model per channel is fit
-                // across all plates. The global channels come from the first manifest row only, so
-                // another plate's ff_channels outside that set gets no flatfield.
-                flatfield_in_global = flatfield_in_global
-                .combine(plates)
-                .map{row -> tuple( "0:" + row[1], 0, row[0], row[3].split(" "), row[1], row[2])} // key, cycle, plates, channel, index_xml
-                
-                flatfield_in = flatfield_in
-                .combine(plates)
-                .map{row -> tuple("0:" + row[1], 0, row[0], row[3].split(" "), row[1], row[2])} // key, cycle, plates, channel, index_xml
-            }
+            // Create a channel per cycle <ref_plate> <cycle> [<plate1> <plateN>]
+            // ref_plate here is not the same as ref_plate in the registration, but just indicates where the global flatfield will be saved 
+             per_cycle = plate_cycle
+            .groupTuple(by:1)
+            .map{row -> tuple(row[0][0], row[1], row[0])}
+                            
+            // key, cycle, plate, plate(s), channel, index xml
+            flatfield_in_global = per_cycle
+            .combine(manifest.map{row -> tuple(row.plate, row)}, by:0)
+            .flatMap{ row -> row[3].ff_channels.collect{channel -> tuple(row[1] + ":" + channel.toString(), row[1], row[2][0], row[2], channel, row[3].index_xml)} }
+                            
+            // These have already been converted to zero indexed
+            flatfield_in = flatfield_in
+            .combine(plate_cycle, by:0)
+            .map{row -> tuple(row[3] + ":" + row[1], row[3], row[0], [row[0]],row[1], row[2])} // key, cycle, plate, plate(s), channel, index xml
+            
         } else {
-            flatfield_in = Channel.from(ff_channels)
+            // No registration: every plate is cycle 0, so one global model per channel is fit
+            // across all plates. The global channels come from the first manifest row only, so
+            // another plate's ff_channels outside that set gets no flatfield.
+            flatfield_in_global = flatfield_in_global
+            .combine(plates)
+            .map{row -> tuple( "0:" + row[1], 0, row[0], row[3].split(" "), row[1], row[2])} // key, cycle, plates, channel, index_xml
+            
+            flatfield_in = flatfield_in
+            .combine(plates)
+            .map{row -> tuple("0:" + row[1], 0, row[0], row[3].split(" "), row[1], row[2])} // key, cycle, plates, channel, index_xml
         }
         
         if (!ff_run) {
@@ -111,17 +106,20 @@ workflow flatfield_estimation {
             
             // Combine into a single channel with files tuple, and plate=file string. The files
             // are sorted for the same reason as the string above - they're a path input to
-            // finalize, and a list input's hash is order sensitive
+            // finalize, and a list input's hash is order sensitive.
+            // The third element fingerprints the files inside the flatfield folders: the folders
+            // are directory inputs, which Nextflow hashes by their own metadata only, so a
+            // regenerated or hand-replaced flatfield would otherwise not rerun finalize on -resume
             flatfield_out_final = flatfield_out
             .map{row -> file(row[5])}
             .collect()
             .map{ files -> files.sort(false){ f -> f.toString() } }
             .concat(flatfield_out_string)
             .toList()
-            .map({ files, string -> tuple(files, string) })
-            
+            .map({ files, string -> tuple(files, string, treeFingerprint(files)) })
+
         } else {
-            flatfield_out_final = Channel.value( tuple( [file('NO_FLATFIELD')], "NO_FLATFIELD" ) )
+            flatfield_out_final = Channel.value( tuple( [file('NO_FLATFIELD')], "NO_FLATFIELD", "NO_FLATFIELD" ) )
             //flatfield_out_string = Channel.value(false)
         }
         

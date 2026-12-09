@@ -26,7 +26,7 @@ if __name__ == "__main__":
     parser.add_argument('-p','--plates', help='Subfolder in raw dir to process', nargs='+', required=True)
     parser.add_argument('-c', '--channel', help="The channel to save, defaults to the first", default=0)
     parser.add_argument('--suffix', help='Text to add at the end of the file, including extension', default=".tiff")
-    parser.add_argument('--pattern', help="The pattern to index fields.", default="*.ome.tiff")
+    parser.add_argument('--pattern', help="The pattern to index fields (default: tglow's reader default, *.ome.tiff and *.ome.tif)", default=None)
     parser.add_argument('--fields', help='Fields to use. <field #1> | [<field #1> <field #2> <field #n>]', nargs='+', default=None)
     args = parser.parse_args()
         

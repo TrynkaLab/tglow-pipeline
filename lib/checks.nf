@@ -1,4 +1,4 @@
-include { validateManifestContent; validateBlacklistContent; validateRegistrationManifestContent; validateControlListContent; validateChannelMapContent; validateChannelMapControlPopulations; validateScalingIndexContent; formatValidationErrors } from './validateInputs.nf'
+include { validateManifestContent; validateBlacklistContent; validateRegistrationManifestContent; validateControlListContent; validateChannelMapContent; validateChannelMapControlPopulations; validateControlListCoversPlates; validateScalingIndexContent; formatValidationErrors } from './validateInputs.nf'
 include { asBoolean } from './utils.nf'
 
 // Sanity check the run parameters, erroring out early on invalid combinations
@@ -147,6 +147,12 @@ def checkParamsScaling(params) {
         if (controlPopulationErrors) {
             error(formatValidationErrors("sc_channel_map control_population", controlPopulationErrors))
         }
+
+        // Every scaled plate needs control wells, else it silently gets plate_offset = 1.0
+        def coverageErrors = validateControlListCoversPlates(params.rn_manifest, params.rn_manifest_registration, params.sc_channel_map, params.sc_control_list)
+        if (coverageErrors) {
+            error(formatValidationErrors("sc_control_list", coverageErrors))
+        }
     }
 
     // sc_control_list and sc_channel_map are both optional: with neither set, autoscale
@@ -280,10 +286,9 @@ def checkParamsCpr(params) {
         }
 
         // cpr_plugins is passed straight to --plugins-directory with no validation otherwise.
-        // Warn rather than error: it defaults to a path that doesn't exist in a fresh checkout
-        // (no plugins installed), which is a valid "no plugins" state, not a misconfiguration.
-        if (params.cpr_plugins != null && !file(params.cpr_plugins).exists()) {
-            log.warn "cpr_plugins directory does not exist, plugins will not be loaded: ${params.cpr_plugins}"
+        // It defaults to null (no plugins), so a path that is set but missing is a mistake
+        if (params.cpr_plugins != null && !file(params.cpr_plugins).isDirectory()) {
+            error("cpr_plugins is not an existing directory: ${params.cpr_plugins}. Point it at the folder with your CellProfiler plugins, or leave it unset if you don't use any.")
         }
 
         if (asBoolean(params.cpr_run_concat) && asBoolean(params.cpr_no_zip)) {
@@ -327,6 +332,23 @@ def checkParamsDecon(params) {
         // would land on top of the raw images
         if (params.rn_image_dir == params.rn_decon_dir) {
             error("rn_image_dir and rn_decon_dir must not be the same path when dc_run is true")
+        }
+
+        // Deconvolution can't be skipped per plate: with dc_run on, segmentation and finalize
+        // read every plate from the decon output, so a dc_psfs = none plate would be dropped
+        // (or, with registration, make finalize wait forever on its decon). The manifest has
+        // already been validated by checkParamsBase, so the columns exist
+        def lines = new File(params.rn_manifest).readLines().findAll { !it.trim().isEmpty() }
+        def header = lines[0].split('\t', -1)*.trim()
+        def iPlate = header.indexOf("plate")
+        def iPsfs = header.indexOf("dc_psfs")
+        def noPsfPlates = lines.drop(1).collect { it.split('\t', -1)*.trim() }
+            .findAll { fields -> fields[iPsfs] == "none" }
+            .collect { fields -> fields[iPlate] }
+        if (noPsfPlates) {
+            error("dc_run is true but plate(s) ${noPsfPlates.join(', ')} have dc_psfs = none. " +
+                  "Deconvolution can't be skipped per plate: either give every plate PSFs " +
+                  "(only the channels listed in dc_psfs are deconvolved), or set dc_run = false.")
         }
     }
 }

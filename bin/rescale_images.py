@@ -80,7 +80,7 @@ if __name__ == "__main__":
     parser.add_argument('-o', '--output', help='Output base dir for scaled OME-TIFFs', required=True)
     parser.add_argument('-p', '--plate', help='Plate to process', required=True)
     parser.add_argument('--fields', help='Fields to use, defaults to all fields found for the well', nargs='+', default=None)
-    parser.add_argument('--pattern', help='Glob pattern used to discover fields', default="*.ome.tiff")
+    parser.add_argument('--pattern', help="Glob pattern used to discover fields (default: tglow's reader default, *.ome.tiff and *.ome.tif)", default=None)
     parser.add_argument('--scaling_factors', help='File with "<plate>_ch<channel>=<factor>" pairs, space separated on one line', required=True)
     parser.add_argument('--scaling_slope', help='File with "<plate>_ch<channel>=<slope>" pairs, controls sigmoid slope. Ignored if --scaling_bias is not set', default=None)
     parser.add_argument('--scaling_bias', help='File with "<plate>_ch<channel>=<bias>" pairs, controls sigmoid bias. Scaling is applied unweighted if this is not set', default=None)
