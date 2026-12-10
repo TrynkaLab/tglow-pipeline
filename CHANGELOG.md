@@ -7,6 +7,18 @@
 
 - **`cpr_plugins` now defaults to `null` (no plugins).** The old default, `$projectDir/bin/cellprofiler/plugins`, never existed. If you keep plugins there, pass `--cpr_plugins` explicitly. A `cpr_plugins` path that doesn't exist is now a startup error instead of a warning. CellProfiler tasks re-run once on the first `-resume` after upgrading, because `--plugins-directory` is no longer in their command.
 
+## New features
+- **Nikon ND2 input for `stage`.** A plate can now be staged from a folder of Nikon NIS-Elements ND2 files, one file per well, with the fields as XY points named `<well>_<NNNN>` (e.g. `F10_0000`). Add the optional `nd2_dir` column to the manifest, set it to the plate's folder (or a glob), and set `index_xml` to `none`; PerkinElmer plates set `nd2_dir` to `none`. Manifests without the column work as before.
+  - `prepare_manifest_nd2` reads only the metadata of every ND2 file in the folder (a couple of seconds per multi-GB file, nothing is staged) and writes the same `manifest.tsv`, `Index.json` and `acquisition_info.txt` as for a PerkinElmer plate, plus `nd2_metadata.json` with each file's full metadata (instrument settings, stage positions and times of every frame). The manifest's last column is the well's ND2 file.
+  - `fetch_raw_nd2` splits one well's ND2 file into `<plate>/<row>/<col>/<field>.ome.tiff` (CZYX, fields 1-based) plus `CHECKSUMS.txt`, reading one field at a time. Channels are named `ch0 - <name>`, `ch1 - <name>`, ... (0-based).
+  - Staging fails on an unreadable ND2 file (e.g. an incomplete copy), a file whose points aren't named `<well>_<NNNN>` or span several wells, a well in two files, and files that disagree on channels, image size, planes or pixel size. Plate type isn't stored in ND2 files; `acquisition_info.txt` says so. Plate timings are in UTC.
+  - ND2 files whose points don't name a well (e.g. single-position PSF bead stacks) get a pseudowell, `A01`, `A02`, ... in file order (wrapping to `B01` after `A24`), with a warning in the log. The plate's `pseudowells.tsv` maps each pseudowell to its ND2 file; it's always written, with just the header when every file named its well.
+  - `stage` routes wells by their source (an `.nd2` file or an index xml), so `rn_manifest_well` works for ND2 plates too.
+  - `ff_mode PE` with an ND2 plate that has `ff_channels` is a startup error: ND2 files store no flatfields.
+  - **Requires the next tglow-core release** (`NikonND2Parser`, `NikonND2Reader`, and the `nd2` package as a new dependency).
+- `stage` now checks the manifest at startup: every plate needs exactly one of `index_xml` / `nd2_dir`, it must exist, and a plate may only be listed once. Skipped with `rn_skip_checks`.
+- `parse_fieldmatrix.py`: field positions within `--grid_tolerance` (default 0.1) of the image width are now one grid row / column. Nikon point grids sit a few µm off exact, which gave one row and column per field. PerkinElmer grids are exact, so their field matrices are unchanged.
+
 ## Installation & dependencies
 - The `tglow-pipeline` launcher now loads Nextflow `26.11.0-edge` (`module load HGI/common/nextflow/26.11.0-edge`, `NXF_VER=26.11.0-edge`) instead of 26.04.0. If you run with your own Nextflow installation, change both lines in the launcher.
 - Requires tglow-core 0.2.1 (`environment.yml` pins `tglow-core==0.2.1`).

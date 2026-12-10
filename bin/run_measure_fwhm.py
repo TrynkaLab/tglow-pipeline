@@ -432,7 +432,10 @@ if __name__ == "__main__":
                 
                 # Read previous filtered blobs used for making PSF, these should be valid 
                 # and non-overlapping.
-                blobpath = f"{args.blobs}/f{iq.field}_blobs_pos_filtered.tsv"
+                # <well>_f<field>_ since psfgen pools wells; f<field>_ for older psfgen output
+                blobpath = f"{args.blobs}/{well}_f{iq.field}_blobs_pos_filtered.tsv"
+                if not os.path.exists(blobpath):
+                    blobpath = f"{args.blobs}/f{iq.field}_blobs_pos_filtered.tsv"
                 blobs_df = pd.read_csv(blobpath, sep="\t", header=None, names=['y','x','r'])
                 blobs_filtered = blobs_df[['y','x','r']].to_numpy()
                     

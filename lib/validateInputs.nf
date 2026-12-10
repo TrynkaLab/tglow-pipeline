@@ -73,6 +73,8 @@ def checkPsfMap(String value, String colName) {
 def validateManifestContent(String path) {
     def MANIFEST_COLUMNS = ["plate", "index_xml", "ff_channels", "cp_nucl_channel",
                             "cp_cell_channel", "dc_psfs", "mask_channels"] as Set
+    // nd2_dir: folder of Nikon ND2 well files, for plates staged from ND2 rather than an index xml
+    def OPTIONAL_COLUMNS = ["nd2_dir"] as Set
 
     def errors = []
     def lines = new File(path).readLines()
@@ -82,9 +84,9 @@ def validateManifestContent(String path) {
 
     def header = lines[0].split('\t', -1)*.trim()
     def missing = MANIFEST_COLUMNS - (header as Set)
-    def extra = (header as Set) - MANIFEST_COLUMNS
+    def extra = (header as Set) - MANIFEST_COLUMNS - OPTIONAL_COLUMNS
     if (missing || extra) {
-        def msg = "header does not match expected columns ${MANIFEST_COLUMNS}."
+        def msg = "header does not match expected columns ${MANIFEST_COLUMNS} (optional: ${OPTIONAL_COLUMNS})."
         if (missing) msg += " Missing: ${missing}."
         if (extra) msg += " Unexpected: ${extra}."
         return [msg]
@@ -102,6 +104,13 @@ def validateManifestContent(String path) {
         def rowErrors = []
         rowErrors << checkRequired(plate, null, "plate", "a plate name")
         rowErrors << checkOptional(fields[colIndex.index_xml], null, "index_xml", "a file path")
+        if (colIndex.containsKey("nd2_dir")) {
+            def nd2Dir = fields[colIndex.nd2_dir]
+            rowErrors << checkOptional(nd2Dir, null, "nd2_dir", "a folder of ND2 files")
+            if (nd2Dir != SENTINEL() && fields[colIndex.index_xml] != SENTINEL()) {
+                rowErrors << "index_xml and nd2_dir are both set - a plate comes from one or the other, set the unused one to '${SENTINEL()}'"
+            }
+        }
         rowErrors << checkOptional(fields[colIndex.ff_channels], INT_LIST_RE(), "ff_channels", "a comma-separated list of integers")
         rowErrors << checkOptional(fields[colIndex.cp_nucl_channel], SINGLE_INT_RE(), "cp_nucl_channel", "a single integer")
         rowErrors << checkOptional(fields[colIndex.cp_cell_channel], SINGLE_INT_RE(), "cp_cell_channel", "a single integer")
@@ -118,6 +127,80 @@ def validateManifestContent(String path) {
         rowErrors.findAll { it != null }.each { errors << "${context}: ${it}" }
     }
 
+    return errors
+}
+
+
+// Main manifest as the stage workflow reads it: only plate, index_xml and the optional nd2_dir
+// matter. Each plate needs exactly one source - a PerkinElmer index xml or a folder of
+// Nikon ND2 well files (or a glob of them) - and it has to exist
+def validateStageManifestContent(String path) {
+    def errors = []
+    def lines = new File(path).readLines()
+    if (lines.isEmpty()) {
+        return ["file is empty"]
+    }
+
+    def header = lines[0].split('\t', -1)*.trim()
+    def missing = ["plate", "index_xml"] - header
+    if (missing) {
+        return ["header is missing column(s) ${missing}"]
+    }
+    def colIndex = header.withIndex().collectEntries { name, i -> [(name): i] }
+    def hasNd2 = colIndex.containsKey("nd2_dir")
+    def plates = []
+
+    lines.drop(1).eachWithIndex { line, i ->
+        if (line.trim().isEmpty()) return
+        def fields = line.split('\t', -1)*.trim()
+        def rowNum = i + 1
+        def plate = fields[colIndex.plate]
+        def context = isBlankish(plate) ? "row ${rowNum}" : "row ${rowNum} (plate=${plate})"
+
+        def rowErrors = []
+        rowErrors << checkRequired(plate, null, "plate", "a plate name")
+        if (!isBlankish(plate)) {
+            if (plate in plates) rowErrors << "plate '${plate}' is listed more than once"
+            plates << plate
+        }
+
+        def indexXml = fields[colIndex.index_xml]
+        def nd2Dir = hasNd2 ? fields[colIndex.nd2_dir] : SENTINEL()
+        rowErrors << checkOptional(indexXml, null, "index_xml", "a file path")
+        if (hasNd2) rowErrors << checkOptional(nd2Dir, null, "nd2_dir", "a folder of ND2 files")
+
+        def xmlSet = !isBlankish(indexXml)
+        def nd2Set = !isBlankish(nd2Dir)
+        if (xmlSet && nd2Set) {
+            rowErrors << "index_xml and nd2_dir are both set - a plate comes from one or the other, set the unused one to '${SENTINEL()}'"
+        } else if (!xmlSet && !nd2Set) {
+            rowErrors << "no source to stage from - set index_xml (PerkinElmer) or nd2_dir (Nikon ND2)"
+        } else if (xmlSet && !new File(indexXml).isFile()) {
+            rowErrors << "index_xml '${indexXml}' does not exist"
+        } else if (nd2Set && !(nd2Dir ==~ /.*[*?\[].*/) && !new File(nd2Dir).exists()) {
+            // A glob is resolved by parse_nd2.py, which fails if it matches nothing
+            rowErrors << "nd2_dir '${nd2Dir}' does not exist"
+        }
+
+        rowErrors.findAll { it != null }.each { errors << "${context}: ${it}" }
+    }
+
+    return errors
+}
+
+
+// ff_mode PE reads the flatfields from a plate's PerkinElmer index xml, so every plate that
+// gets flatfields needs one - ND2 files don't store flatfields
+def validatePeFlatfieldSources(String path) {
+    def errors = []
+    def rows = readTsv(path)
+    rows.eachWithIndex { row, i ->
+        def ffChannels = row.ff_channels
+        if (ffChannels != null && ffChannels != SENTINEL() && (row.index_xml == null || isBlankish(row.index_xml))) {
+            errors << "row ${i + 1} (plate=${row.plate}): ff_mode PE needs index_xml to read the flatfields from, " +
+                      "but it is '${row.index_xml}'. ND2 plates store no flatfields - use ff_mode BASICPY or POLY"
+        }
+    }
     return errors
 }
 

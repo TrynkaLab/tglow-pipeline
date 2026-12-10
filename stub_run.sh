@@ -36,12 +36,20 @@ PLATE1_NUCL=0
 if [[ "${STUB_NO_NUCL:-0}" == "1" ]]; then
     PLATE1_NUCL=none
 fi
+# nd2_dir is the optional column for Nikon ND2 plates; 'none' for the PerkinElmer ones.
 cat > "$STUB_DIR/manifest.tsv" <<EOF
-plate	index_xml	ff_channels	cp_nucl_channel	cp_cell_channel	dc_psfs	mask_channels
-PLATE1	dummy_index.xml	0	$PLATE1_NUCL	1	0=$STUB_DIR/dummy_psf.tif	none
-PLATE2	dummy_index.xml	0	0	1	0=$STUB_DIR/dummy_psf.tif	none
+plate	index_xml	ff_channels	cp_nucl_channel	cp_cell_channel	dc_psfs	mask_channels	nd2_dir
+PLATE1	dummy_index.xml	0	$PLATE1_NUCL	1	0=$STUB_DIR/dummy_psf.tif	none	none
+PLATE2	dummy_index.xml	0	0	1	0=$STUB_DIR/dummy_psf.tif	none	none
 EOF
 touch "$STUB_DIR/dummy_index.xml"
+
+# Stage only: a Nikon ND2 plate, so prepare_manifest_nd2 and fetch_raw_nd2 run too. Not in
+# run_pipeline's manifest, which would then look for PLATE3's images.
+if [[ "$WORKFLOW" == "stage" ]]; then
+    mkdir -p "$STUB_DIR/dummy_nd2"
+    printf 'PLATE3\tnone\t0\t0\t1\tnone\tnone\t%s\n' "$STUB_DIR/dummy_nd2" >> "$STUB_DIR/manifest.tsv"
+fi
 
 # sc_autoscale needs a channel map and a control list to derive scaling factors
 # from - contents don't matter under -stub-run (the real script never executes),

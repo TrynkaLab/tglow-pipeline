@@ -30,7 +30,7 @@
 </tr>
 <tr>
 <td><code>rn_manifest</code></td>
-<td>Core manifest set ff_channels to none to not run basicpy set cp_cell_channel to none to not run cellpose set cp_nucl_channel to none to run cellpose without a nucleus channel If a registration manifest is provided, only reference plates will be run through cellpose. dc_psfs is a comma-separated list of &lt;0-indexed channel&gt;=&lt;path&gt; pairs, e.g. 0=psf1.tif,3=psf4.tif &lt;plate&gt; &lt;index_xml&gt; &lt;ff_channels&gt; &lt;cp_nucl_channel&gt; &lt;cp_cell_channel&gt; &lt;dc_psfs&gt; &lt;mask_channels&gt;</td>
+<td>Core manifest set ff_channels to none to not run basicpy set cp_cell_channel to none to not run cellpose set cp_nucl_channel to none to run cellpose without a nucleus channel If a registration manifest is provided, only reference plates will be run through cellpose. dc_psfs is a comma-separated list of &lt;0-indexed channel&gt;=&lt;path&gt; pairs, e.g. 0=psf1.tif,3=psf4.tif &lt;plate&gt; &lt;index_xml&gt; &lt;ff_channels&gt; &lt;cp_nucl_channel&gt; &lt;cp_cell_channel&gt; &lt;dc_psfs&gt; &lt;mask_channels&gt; [&lt;nd2_dir&gt;]. index_xml is the plate's PerkinElmer Index.xml; for a plate imaged on a Nikon set index_xml to none and nd2_dir (optional column) to the folder of its ND2 files, one file per well with the fields as XY points named &lt;well&gt;_&lt;NNNN&gt; (e.g. F10_0000). A plate takes one of the two, the other is none. ND2 files whose points don't name a well (e.g. PSF stacks) get pseudowells A01, A02, ... in file order, listed in the plate's pseudowells.tsv. ND2 plates store no flatfields, so ff_mode PE can't be used for them.</td>
 <td><code>string</code></td>
 <td></td>
 <td>True</td>
@@ -62,7 +62,7 @@
 </tr>
 <tr>
 <td><code>rn_manifest_well</code></td>
-<td>Well-level manifest(s): which wells of which plates to run. A comma-separated list of paths, e.g. /path/to/plate1_manifest.tsv,/path/to/plate2_manifest.tsv. Each file is tab-separated with no header and one row per well: &lt;well&gt; &lt;row&gt; &lt;col&gt; &lt;plate&gt;, e.g. A01 A 1 PLATE1. The stage workflow also reads a fifth column, &lt;index_xml&gt;. Leave unset (null) to have them generated: stage builds them from each plate's index_xml, and run_pipeline indexes the plate folders in rn_image_dir.</td>
+<td>Well-level manifest(s): which wells of which plates to run. A comma-separated list of paths, e.g. /path/to/plate1_manifest.tsv,/path/to/plate2_manifest.tsv. Each file is tab-separated with no header and one row per well: &lt;well&gt; &lt;row&gt; &lt;col&gt; &lt;plate&gt;, e.g. A01 A 1 PLATE1. The stage workflow also reads a fifth column, the well's source: the plate's index_xml, or the well's ND2 file (wells whose source ends in .nd2 are staged from ND2). Leave unset (null) to have them generated: stage builds them from each plate's index_xml or nd2_dir, and run_pipeline indexes the plate folders in rn_image_dir.</td>
 <td><code>string</code></td>
 <td></td>
 <td></td>

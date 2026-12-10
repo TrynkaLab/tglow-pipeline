@@ -18,8 +18,6 @@ from tglow.utils.tglow_utils import float_to_16bit_unint
 import numpy as np
 import os
 
-from pystackreg import StackReg
-import pystackreg
 import copy
 import logging
 import argparse
@@ -99,12 +97,12 @@ def fetch_blobcrops(raw_img, img_prefix, border_window, xy_window, bead_dist):
     raw_img_max = np.max(raw_img, axis=0)
 
     # Plot 
-    #plot_grey_as_magma(raw_img_max, f"{outdir}/fields/f{img_prefix}_raw_img_max.png")
+    #plot_grey_as_magma(raw_img_max, f"{outdir}/fields/{img_prefix}_raw_img_max.png")
 
     norm_img_max = raw_img_max / np.max(raw_img_max)
 
     # Plot 
-    #plot_grey_as_magma(norm_img_max, f"{outdir}/fields/f{img_prefix}_norm_img_max.png")
+    #plot_grey_as_magma(norm_img_max, f"{outdir}/fields/{img_prefix}_norm_img_max.png")
 
     # Identify blobs in 2d
     blobs_log = blob_log(norm_img_max,
@@ -116,8 +114,8 @@ def fetch_blobcrops(raw_img, img_prefix, border_window, xy_window, bead_dist):
 
     # Calculate the radii of the blobs
     #blobs_log[:, 2] = blobs_log[:, 2] * sqrt(2)
-    plot_blobs(norm_img_max, f"{outdir}/fields/f{img_prefix}_blobs_raw.png", blobs_log)
-    np.savetxt(f'{outdir}/fields/f{img_prefix}_blobs_raw.tsv', blobs_log, delimiter='\t')
+    plot_blobs(norm_img_max, f"{outdir}/fields/{img_prefix}_blobs_raw.png", blobs_log)
+    np.savetxt(f'{outdir}/fields/{img_prefix}_blobs_raw.tsv', blobs_log, delimiter='\t')
 
     log.info(f"Detected {blobs_log.shape[0]} beads")
 
@@ -130,8 +128,8 @@ def fetch_blobcrops(raw_img, img_prefix, border_window, xy_window, bead_dist):
 
     blobs_filtered = blobs_filtered[keeps,:]
 
-    plot_blobs(norm_img_max, f"{outdir}/fields/f{img_prefix}_blobs_pos_filtered.png", blobs_filtered)
-    np.savetxt(f'{outdir}/fields/f{img_prefix}_blobs_pos_filtered.tsv', blobs_filtered, delimiter='\t')
+    plot_blobs(norm_img_max, f"{outdir}/fields/{img_prefix}_blobs_pos_filtered.png", blobs_filtered)
+    np.savetxt(f'{outdir}/fields/{img_prefix}_blobs_pos_filtered.tsv', blobs_filtered, delimiter='\t')
 
     log.info(f"Kept {blobs_filtered.shape[0]} beads after filtering for neighbours & position. {round((blobs_filtered.shape[0] / blobs_log.shape[0])*100, 2)}%")
 
@@ -209,8 +207,9 @@ if __name__ == "__main__":
             if (iq.get_well_id() == well):
                 iq.channel = args.channel
                 raw_img = reader.read_image(iq)   
+                # Prefix the blob tables with the well, so wells sharing a field number dont overwrite each other
 
-                bead_crops.extend(fetch_blobcrops(raw_img, iq.field, border_window, xy_window, args.max_distance))
+                bead_crops.extend(fetch_blobcrops(raw_img, f"{well}_f{iq.field}", border_window, xy_window, args.max_distance))
 
     nblobs_raw = len(bead_crops)
     
@@ -247,24 +246,41 @@ if __name__ == "__main__":
     ref = bead_crops[0]
 
     # Calculate the mean background signal using the outer 10% voxels in x and y
-    background_mask = []
-    background_mask.extend([ i for i in range(0, round(ref.shape[1]*0.1))])
-    background_mask.extend([i for i in range((ref.shape[1] - round(ref.shape[1]*0.1)), ref.shape[1])])
+    # Boolean YX mask of the outer 10% border, applied to every z plane with img[:, background_mask].
+    # (Indexing with two index lists, img[:, rows, cols], pairs them up and only samples a few
+    # pixels near the corner diagonals, not the border.)
+    border_y = max(1, round(ref.shape[1]*0.1))
+    border_x = max(1, round(ref.shape[2]*0.1))
+    background_mask = np.zeros(ref.shape[1:], dtype=bool)
+    background_mask[:border_y, :] = True
+    background_mask[-border_y:, :] = True
+    background_mask[:, :border_x] = True
+    background_mask[:, -border_x:] = True
 
     backgrounds=[]
     for img in bead_crops:
-        backgrounds.append(np.percentile(img[:,background_mask, background_mask], 90))
+        backgrounds.append(np.percentile(img[:, background_mask], 90))
     background = np.mean(backgrounds)
 
     errors=[]
+    n_empty = 0
     for img in bead_crops[1:len(bead_crops)]:
         reg_res = phase_cross_correlation(ref, img, upsample_factor=5)
         img_reg = shift(img, shift=reg_res[0])
         img_reg = img_reg - background
         img_reg[img_reg < 0] = 0
-        img_reg = img_reg / np.max(img_reg)
+        # A crop with no signal above the background is all zero after the subtraction;
+        # normalising it would give 0/0 = NaN and make the mean PSF NaN, so drop it
+        img_max = np.max(img_reg)
+        if not np.isfinite(img_max) or img_max <= 0:
+            n_empty += 1
+            continue
+        img_reg = img_reg / img_max
         beads_final.append(img_reg)
         errors.append(reg_res[1])
+
+    if n_empty > 0:
+        log.info(f"Dropped {n_empty} beads with no signal above the background ({round(background, 4)}) after registration")
 
     # Filter outliers based on RMS error
     beads_to_keep = np.array(filter_by_sd(errors, 1.644854))
@@ -301,7 +317,7 @@ if __name__ == "__main__":
     psf_final = psf_final / np.max(psf_final)
 
     # Find the background region
-    psf_final_background = np.max(psf_final[:,background_mask, background_mask])
+    psf_final_background = np.max(psf_final[:, background_mask])
 
     # Trim arround the edges to black borders that could be introduced during registration
     psf_final = psf_final[2:(psf_final.shape[0]-2),2:(psf_final.shape[1]-2),2:(psf_final.shape[2]-2)]

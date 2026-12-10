@@ -1,4 +1,4 @@
-include { validateManifestContent; validateBlacklistContent; validateRegistrationManifestContent; validateControlListContent; validateChannelMapContent; validateChannelMapControlPopulations; validateControlListCoversPlates; validateScalingIndexContent; formatValidationErrors } from './validateInputs.nf'
+include { validateManifestContent; validatePeFlatfieldSources; validateBlacklistContent; validateRegistrationManifestContent; validateControlListContent; validateChannelMapContent; validateChannelMapControlPopulations; validateControlListCoversPlates; validateScalingIndexContent; formatValidationErrors } from './validateInputs.nf'
 include { asBoolean } from './utils.nf'
 
 // Sanity check the run parameters, erroring out early on invalid combinations
@@ -308,6 +308,12 @@ def checkParamsFlatfield(params) {
         def valid_modes = ["BASICPY", "POLY", "PE"]
         if (!(params.ff_mode in valid_modes)) {
             error("ff_mode must be one of ${valid_modes} but got: ${params.ff_mode}")
+        }
+        if (params.ff_mode == "PE" && params.rn_manifest != null && file(params.rn_manifest).exists()) {
+            def peErrors = validatePeFlatfieldSources(params.rn_manifest)
+            if (peErrors) {
+                error(formatValidationErrors("rn_manifest", peErrors))
+            }
         }
         def valid_threshold_modes = ["otsu_log", "otsu"]
         if (!(params.ff_threshold_mode in valid_threshold_modes)) {
