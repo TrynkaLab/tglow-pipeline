@@ -16,10 +16,13 @@ import logging
 import os
 
 from tglow.qc.render import build_report
+from tglow.qc.warning_log import WarningLog
 
 logging.basicConfig(format='%(asctime)s %(message)s')
 log = logging.getLogger(__name__)
 log.setLevel(logging.DEBUG)
+
+MANUAL_SIGMOID_WARNINGS = "manual_sigmoid_warnings.tsv"
 
 
 def resolve_optional(path):
@@ -34,6 +37,23 @@ def main(args):
     ff_params = json.loads(args.ff_params) if args.ff_params else {}
     dc_params = json.loads(args.dc_params) if args.dc_params else {}
     sc_params = json.loads(args.sc_params) if args.sc_params else {}
+
+    # None (not passed at all) renders no warnings panel; an empty list renders the
+    # panel saying nothing was raised - see build_scaling_tab's warnings_checked.
+    scaling_warnings_paths = [p for p in (args.scaling_warnings or []) if resolve_optional(p)] if args.scaling_warnings else None
+
+    # With sc_autoscale plus manual sc_scale_slope/sc_scale_bias, the images are rescaled with
+    # the manual sigmoids, but Tab 6 draws the fitted ones from scaling_index.tsv. Say so in
+    # the tab's warnings panel rather than let the curves pass for the ones applied
+    if args.manual_sigmoid:
+        warnings = WarningLog(source="render_qc_report")
+        warnings.warn(
+            "Manual sigmoids (sc_scale_slope / sc_scale_bias) were applied to the images. "
+            "The sigmoid curves below are the fitted ones from scaling_index.tsv and were not used.",
+            category="manual_sigmoid_override",
+        )
+        warnings.write(MANUAL_SIGMOID_WARNINGS)
+        scaling_warnings_paths = (scaling_warnings_paths or []) + [MANUAL_SIGMOID_WARNINGS]
 
     build_report(
         output_path=args.output,
@@ -60,9 +80,7 @@ def main(args):
         show_scaling=args.show_scaling,
         scaling_index_path=resolve_optional(args.scaling_index),
         sc_params=sc_params,
-        # None (not passed at all) renders no warnings panel; an empty list renders the
-        # panel saying nothing was raised - see build_scaling_tab's warnings_checked.
-        scaling_warnings_paths=[p for p in (args.scaling_warnings or []) if resolve_optional(p)] if args.scaling_warnings else None,
+        scaling_warnings_paths=scaling_warnings_paths,
         sigmoid_inputs_path=resolve_optional(args.sigmoid_inputs),
         debris_samples_dir=resolve_optional(args.debris_samples_dir),
         well_qc_path=resolve_optional(args.well_qc),
@@ -113,6 +131,7 @@ if __name__ == "__main__":
     parser.add_argument("--show_scaling", action="store_true", default=False)
     parser.add_argument("--scaling_index", default=None, help="scaling_index.tsv path")
     parser.add_argument("--sc_params", default=None, help="JSON dict of sc_* param values, for the Tab 6 settings sidebar")
+    parser.add_argument("--manual_sigmoid", action="store_true", default=False, help="sc_autoscale ran with manual sc_scale_slope/sc_scale_bias: add a Tab 6 warning that the drawn (fitted) sigmoids were not the ones applied")
     parser.add_argument("--sigmoid_inputs", default=None, help="sigmoid_inputs.tsv written by calculate_scaling_factors (per control image values behind the sigmoid x1/x2), drawn as densities behind Tab 6's sigmoid curves, or a NO_X placeholder")
     parser.add_argument("--scaling_warnings", nargs="*", default=None, help="scaling_warnings.tsv file(s) written by calculate_scaling_factors/consensus_scaling_factors, shown as a warnings panel in Tab 6")
 

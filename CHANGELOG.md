@@ -1,3 +1,38 @@
+# Version 0.2.1 (11-12-2026)
+
+## Breaking changes
+- **Removed the `ff_channels` parameter**, which silently disabled flatfield estimation. Use the manifest's `ff_channels` column instead.
+- **Finalize and everything after it re-run once** on the first `-resume` after upgrading (its cache now tracks flatfield files). `storeDir` steps are reused.
+- **`cpr_plugins` now defaults to `null`**; the old default path never existed. Pass `--cpr_plugins` explicitly if you use plugins. CellProfiler re-runs once on `-resume`.
+
+## New features
+- **Nikon ND2 input for `stage`.** Stage a plate from a folder of ND2 files (one per well) using the new optional `nd2_dir` manifest column, with `index_xml` set to `none`. Files without well names (e.g. PSF bead stacks) are assigned pseudowells.
+- `stage` validates the manifest at startup (skip with `rn_skip_checks`).
+- Field matrices now tolerate slightly irregular grids (`--grid_tolerance`), as found in Nikon data.
+
+## Installation & dependencies
+- Launcher now uses Nextflow `26.11.0-edge`.
+- Requires tglow-core 0.2.1.
+
+## Fixes
+- PSF estimation is more robust on low-SNR bead images.
+- Deconvolution: clij2-fft failures now fail the task instead of silently storing a constant image. Existing outputs are not re-checked.
+- Changed flatfields are now picked up on `-resume`.
+- Scaling: plates without usable control wells no longer silently get `plate_offset = 1.0`.
+- CellProfiler aggregation skips child objects without a parent column instead of failing the plate.
+- Self-staged images: `.ome.tif` is now read, and wells missing from a cached manifest trigger a warning.
+- 1536-well plates now work.
+- `dc_psfs = none` with `dc_run = true` is rejected at startup instead of silently dropping the plate.
+- `cp_nucl_channel = none` no longer crashes segmentation.
+- `stage`: any `index_xml` file name is accepted, `rn_manifest_well` takes a comma-separated list, and `rn_container` is used.
+- Slurm config is now an example (`conf/examples/slurm.config`, use with `-c`) and no longer breaks GPU jobs.
+- Smaller QC report and scaling consistency fixes; parameter schema and `--help` brought up to date.
+
+## Minor changes
+Require tglow-core 0.2.1.
+- QC report: per-plate registration heatmap, and warnings when failed wells contributed to scaling factors.
+- `scaling_warnings.tsv` has a new `level` column (`warning` / `info`).
+
 # Version 0.2.0 (08-12-2026)
 
 ## Breaking changes
@@ -26,7 +61,7 @@ Existing manifests and channel maps must be updated before running this version.
   - `*_feature` columns now take just the statistic (e.g. `max`); `update_channel_map` adds the channel prefix. A full name (e.g. `ch0__background_mean`) still works for pointing at another channel.
   - New optional `sigmoid_from_channel` column reuses another row's sigmoid. Useful for `:in`/`:ex` masked channels, where the background is zeroed.
 - `update_channel_map` no longer needs a registration manifest. Without one, it uses the plates' `cp_nucl_channel` (which must agree), falling back to channel 0 with a warning.
-- New outputs: `scaling_warnings.tsv` (also shown in the QC report) and `sigmoid_inputs.tsv`, which shows the values behind each plate's sigmoid fit as densities in QC Tab 6.
+- New outputs: `scaling_warnings.tsv` (also shown in the QC report) and `sigmoid_inputs.tsv`, which shows the values behind each plate's sigmoid fit as densities in the QC report's Scaling factors tab.
 
 ### QC
 - **New per-well QC table** (`rr__qc/well_qc.tsv`, plus a Well QC tab in the report) with a single verdict per well: blacklisted > fail > warn > pass. Checks:

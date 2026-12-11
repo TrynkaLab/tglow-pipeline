@@ -15,7 +15,8 @@ process finalize_and_cellprofiler {
 
     input:
         tuple val(key), val(well), val(manifest), path(cell_masks, stageAs: "cell_masks/*"), path(nucl_masks, stageAs: "nucl_masks/*"), val(decon_plates), val(merge_plates), path(registration, stageAs:"registration_tmp/*"), path(well_dirs, stageAs: "well_dirs/cycle?/*"), val(input_fingerprint)
-        tuple path(basicpy_files), val(basicpy_string)
+        // basicpy_fingerprint (treeFingerprint of the flatfield folders) only feeds the cache key
+        tuple path(basicpy_files), val(basicpy_string), val(basicpy_fingerprint)
         path scaling_file
         path slope_file
         path bias_file

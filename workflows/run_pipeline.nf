@@ -65,7 +65,6 @@ workflow run_pipeline {
             params.rn_manifest,
             params.rn_manifest_registration,
             params.ff_run,
-            params.ff_channels,
             params.ff_global_flatfield,
             plates
         )

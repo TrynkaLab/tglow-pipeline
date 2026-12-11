@@ -20,7 +20,7 @@ if __name__ == "__main__":
     parser.add_argument('-i','--input', help='Path to input root plate/row/col/fields.ome.tiff', default="./")
     parser.add_argument('-o','--output', help='Output prefix', default="./")
     parser.add_argument('-p','--plates', help='Subfolder in raw dir to process', nargs='+', default=None)
-    parser.add_argument('--pattern', help="The pattern to index fields.", default="*.ome.tiff")
+    parser.add_argument('--pattern', help="The pattern to index fields (default: tglow's reader default, *.ome.tiff and *.ome.tif)", default=None)
     args = parser.parse_args()
     
     # args.input = "/lustre/scratch125/humgen/projects/cell_activation_tc/projects/DRUG_PERTURB/pipeline/results/processed_images"

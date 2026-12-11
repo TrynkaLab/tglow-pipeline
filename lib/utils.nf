@@ -48,6 +48,52 @@ def pathFingerprint(List paths) {
     return paths.collect { p -> "${p}:${p.lastModified()}" }.sort().join("\n").md5()
 }
 
+// Like pathFingerprint, but walks into directories and stats every file inside them
+// (path:size:mtime). pathFingerprint only stats the directory itself, whose mtime doesn't
+// change when a file inside is overwritten in place. Used for the flatfield folders, which
+// finalize gets as directory inputs that Nextflow hashes by the folder's own metadata only
+def treeFingerprint(List paths) {
+    return paths.flatten().collectMany { p ->
+        def f = file(p.toString())
+        if (!f.exists()) {
+            return ["${f}:missing"]
+        }
+        def files = f.isDirectory() ?
+            java.nio.file.Files.walk(f).withCloseable { s -> s.filter { java.nio.file.Files.isRegularFile(it) }.iterator().toList() } :
+            [f]
+        files.collect { c -> "${c}:${c.size()}:${c.lastModified()}" }
+    }.sort().join("\n").md5()
+}
+
+// Warn about wells that have images on disk (<plate>/<row>/<col>/*.ome.tif[f]) but are not in
+// the plate's indexed manifest.tsv. index_imagedir caches that manifest with storeDir, so wells
+// added to a self-staged plate later are silently skipped until the manifest is deleted.
+// Not an error: a manifest may have been edited by hand to leave wells out on purpose
+def warnUnindexedWells(manifestPath) {
+    def plateDir = manifestPath.parent
+    def listed = manifestPath.readLines()
+        .findAll { !it.trim().isEmpty() }
+        .collect { line -> def f = line.split('\t'); "${f[1]}${f[2] as Integer}".toString() }
+        .toSet()
+
+    def onDisk = []
+    plateDir.listFiles().findAll { it.isDirectory() && it.name ==~ /^[A-Z]{1,2}$/ }.each { rowDir ->
+        rowDir.listFiles().findAll { it.isDirectory() && it.name ==~ /^\d+$/ }.each { colDir ->
+            def hasImages = colDir.listFiles().any { it.name.endsWith(".ome.tiff") || it.name.endsWith(".ome.tif") }
+            if (hasImages) {
+                onDisk << "${rowDir.name}${colDir.name as Integer}".toString()
+            }
+        }
+    }
+
+    def missing = onDisk.findAll { !listed.contains(it) }.sort()
+    if (missing) {
+        log.warn("${plateDir.name}: ${missing.size()} well(s) have images on disk but are not in the cached " +
+                 "${manifestPath} (${missing.join(', ')}), so they will not be processed. To include them, " +
+                 "delete that manifest.tsv and re-run, so the plate is indexed again.")
+    }
+}
+
 // md5 of the contents of small user-supplied files (null/missing entries allowed, e.g. unset
 // params or NO_X sentinels), passed as a val input. Under cache 'lenient' Nextflow only hashes
 // path+size, so an edit that keeps the size (0.5 -> 0.6) would otherwise not trigger a rerun

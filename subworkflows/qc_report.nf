@@ -70,7 +70,7 @@ workflow qc_report {
         if (show_flatfield) {
             flatfields_dir = file(params.rn_publish_dir + "/flatfields")
             // Same idea as registration_barrier above
-            flatfield_barrier = flatfield_out.map{ files, _string -> pathFingerprint(files) }
+            flatfield_barrier = flatfield_out.map{ _files, _string, fingerprint -> fingerprint }
         } else {
             flatfields_dir = file("NO_FLATFIELDS")
             flatfield_barrier = Channel.value(true)
@@ -177,7 +177,13 @@ workflow qc_report {
             sc_skip_debris_removal: params.sc_skip_debris_removal,
             sc_debris_max_pct: params.sc_debris_max_pct,
             sc_debris_min_ratio: params.sc_debris_min_ratio,
-        ])
+        ] + (
+            // Manual sigmoid overrides, only listed when set (file names only)
+            params.sc_scale_slope ? [
+                sc_scale_slope: file(params.sc_scale_slope).name,
+                sc_scale_bias: file(params.sc_scale_bias).name,
+            ] : [:]
+        ))
 
         //------------------------------------------------------------------------
         // Tab 7: debris - top qc_n_sample_debris highest-debris images per

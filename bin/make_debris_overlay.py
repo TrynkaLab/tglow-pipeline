@@ -49,7 +49,7 @@ log.setLevel(logging.DEBUG)
 
 
 def main(args):
-    image_reader = AICSImageReader(args.path, pattern="*.ome.tiff")
+    image_reader = AICSImageReader(args.path)
     cell_reader = AICSImageReader(args.path, pattern="*cell_mask*.tiff")
 
     image_query = ImageQuery.from_plate_well(args.plate, args.well)

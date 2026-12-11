@@ -51,7 +51,7 @@ process qc_select_decon_samples {
 // image is not worth taking a whole run down for, and the raw images in particular are
 // routinely not kept around by the time the report is built - see the script block.
 process qc_decon_samples {
-    label params.sc_label
+    label params.qc_label
 
     conda params.rn_conda_env
     container params.rn_container
@@ -277,6 +277,9 @@ process qc_render_report {
         // Passing the flag with no values is meaningful: it draws the panel saying nothing
         // was raised. Omitting it entirely draws no panel at all.
         warnings_flag = scaling_warnings ? "--scaling_warnings scaling_warnings/*.tsv" : ""
+        // Autoscale with manual sigmoid overrides: the report draws the fitted sigmoids, not the
+        // applied ones (see subworkflows/scaling_factors.nf), so render_qc_report.py flags it
+        manual_sigmoid_flag = (params.sc_autoscale && params.sc_scale_slope != null) ? "--manual_sigmoid" : ""
         """
         render_qc_report.py \
         --measurements_dir measurements \
@@ -305,6 +308,7 @@ process qc_render_report {
         --scaling_index ${scaling_index} \
         --sc_params '${sc_params_json}' \
         ${warnings_flag} \
+        ${manual_sigmoid_flag} \
         --sigmoid_inputs ${sigmoid_inputs} \
         --debris_samples_dir debris_samples \
         --well_qc ${well_qc}

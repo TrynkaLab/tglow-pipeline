@@ -268,7 +268,10 @@ def build_consensus(current, references, warnings):
         if has_offsets and pd.notna(k_current) and pd.notna(k_overall) and np.isclose(k_current, k_overall):
             other = per_plate[per_plate["source"] != "current"]["k"].max()
             if pd.notna(other) and k_current > other:
-                warnings.warn(
+                # Info, not a warning: some plate always sets the pooled maximum, and this is
+                # the expected outcome for the brightest batch. Still worth surfacing, since it
+                # means the references' scale moved.
+                warnings.info(
                     f"channel {channel}: this batch sets the pooled scale (k={k_current:.6g} vs "
                     f"{other:.6g} across the references) - it is brighter per unit control than any "
                     f"reference batch, so the consensus has shifted to accommodate it",

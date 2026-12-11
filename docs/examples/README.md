@@ -31,6 +31,25 @@ Cellpose, and by `update_channel_map.py` to resolve
 registration-correlation QC). `mask_channels=0` on `P1` enables the
 inclusive/exclusive split on `DAPI`.
 
+Both example plates come from a PerkinElmer export (`index_xml`). For a
+plate imaged on a Nikon, add the optional `nd2_dir` column, set `index_xml`
+to `none` and point `nd2_dir` at the folder of the plate's ND2 files - one
+file per well, with the fields as XY points named `<well>_<NNNN>`
+(e.g. `F10_0000`). Files whose points don't name a well, such as PSF bead
+stacks, get pseudowells `A01`, `A02`, ... in file order, with a warning and
+the mapping in the plate's `pseudowells.tsv`. Rows of PerkinElmer plates set
+`nd2_dir` to `none`:
+
+```
+plate	index_xml	ff_channels	cp_nucl_channel	cp_cell_channel	dc_psfs	mask_channels	nd2_dir
+P1	/path/to/P1/Images/Index.xml	0	0	1	none	0	none
+N1	none	0	0	1	none	none	/path/to/NikonExports/N1
+```
+
+Channel numbers of ND2 plates follow the order in the ND2 files; `stage`
+names them `ch0 - <name>`, `ch1 - <name>`, ... (see the plate's
+`acquisition_info.txt`).
+
 ## `manifest_registration.tsv`
 
 Merges `P2` onto `P1` as cycle 2, aligning on each plate's channel 0 (`DAPI`/`DAPI2`).
