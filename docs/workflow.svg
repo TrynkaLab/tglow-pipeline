@@ -1,0 +1,274 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1420" width="1200" height="1420" font-family="Avenir Next, Avenir, Helvetica Neue, Arial, sans-serif">
+  <defs>
+    <style>
+      .t { fill: #231f20; font-size: 15px; }
+      .tb { fill: #231f20; font-size: 16px; font-weight: 600; }
+      .ts { fill: #231f20; font-size: 13px; }
+      .tx { fill: #231f20; font-size: 11px; }
+      .ti { font-style: italic; }
+      .nf { fill: #57be84; }
+      .r { fill: #5bc8e6; }
+      .man { fill: #e6e7e8; }
+      .cnf { fill: #ffffff; stroke: #57be84; stroke-width: 1.5; }
+      .cr { fill: #ffffff; stroke: #5bc8e6; stroke-width: 1.5; }
+      .cman { fill: #ffffff; stroke: #e6e7e8; stroke-width: 2; }
+      .req { fill: none; stroke: #231f20; stroke-width: 1.5; marker-end: url(#ah); }
+      .opt { fill: none; stroke: #9d9fa2; stroke-width: 1.5; marker-end: url(#ahg); }
+      .optl { fill: none; stroke: #9d9fa2; stroke-width: 1.5; }
+      .stop { stroke: #c0392b; stroke-width: 1.5; stroke-dasharray: 6 4; }
+      .badge { fill: #1f6b45; }
+      .bt { fill: #ffffff; font-size: 10px; font-weight: 600; }
+    </style>
+    <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M1 1 L9 5 L1 9" fill="none" stroke="#231f20" stroke-width="1.5"/>
+    </marker>
+    <marker id="ahg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M1 1 L9 5 L1 9" fill="none" stroke="#9d9fa2" stroke-width="1.5"/>
+    </marker>
+    <!-- 3D marker -->
+    <symbol id="cube" viewBox="0 0 22 22">
+      <path d="M2 7 L8 2 H20 V15 L14 20 H2 Z" fill="#8fd6ab" stroke="#1f6b45" stroke-width="1"/>
+      <path d="M2 7 H14 V20 M14 7 L20 2" fill="none" stroke="#1f6b45" stroke-width="1"/>
+    </symbol>
+  </defs>
+
+  <rect width="1200" height="1420" fill="#ffffff"/>
+
+  <!-- ============ Entry points ============ -->
+  <rect class="cnf" x="35" y="35" width="445" height="228" rx="6"/>
+  <text class="tb" x="257" y="61" text-anchor="middle">Entry 1: Revity Opera Phenix &amp; Operetta</text>
+  <rect class="nf" x="35" y="75" width="445" height="188" rx="6"/>
+  <text class="tb" x="257" y="101" text-anchor="middle">Run ‘stage’ workflow</text>
+  <text class="ts" x="55" y="130">Takes the per-plate index XML and converts the separate</text>
+  <text class="ts" x="55" y="150">images into &lt;plate&gt;/&lt;row&gt;/&lt;col&gt;/&lt;field&gt;.ome.tiff as 16-bit</text>
+  <text class="ts" x="55" y="170">uint, where each ome.tiff holds all channels (CZYX)</text>
+
+  <rect class="cman" x="490" y="35" width="445" height="228" rx="6"/>
+  <text class="tb" x="712" y="61" text-anchor="middle">Entry 2: Other format</text>
+  <rect class="man" x="490" y="75" width="445" height="188" rx="6"/>
+  <text class="tb" x="712" y="101" text-anchor="middle">Manually stage your images</text>
+  <text class="ts" x="510" y="130">Convert your images to 16-bit uint and organise them as</text>
+  <text class="ts" x="510" y="150">&lt;plate&gt;/&lt;row&gt;/&lt;col&gt;/&lt;field&gt;.ome.tiff, where each ome.tiff</text>
+  <text class="ts" x="510" y="170">holds all channels (CZYX)</text>
+
+  <!-- ============ Legend ============ -->
+  <rect x="947" y="35" width="228" height="410" rx="8" fill="#ffffff" stroke="#e6e7e8" stroke-width="2"/>
+  <text class="tb" x="1061" y="59" text-anchor="middle">Legend</text>
+  <rect class="man" x="965" y="73" width="193" height="56" rx="8"/>
+  <text class="t" x="1061" y="97" text-anchor="middle">Manual input</text>
+  <text class="t" x="1061" y="118" text-anchor="middle">(in current version)</text>
+  <rect class="r" x="965" y="141" width="193" height="46" rx="6"/>
+  <text class="t" x="1061" y="169" text-anchor="middle">tglow-r</text>
+  <rect class="nf" x="965" y="199" width="193" height="46" rx="6"/>
+  <text class="t" x="1061" y="227" text-anchor="middle">Nextflow</text>
+  <text class="t" x="1061" y="273" text-anchor="middle">Optional path</text>
+  <path class="opt" d="M1105 290 H1020"/>
+  <text class="t" x="1061" y="321" text-anchor="middle">Required path</text>
+  <path class="req" d="M1105 338 H1020"/>
+  <use href="#cube" x="1012" y="356" width="20" height="20"/>
+  <text class="t" x="1042" y="372">3D capable</text>
+  <rect class="badge" x="1000" y="392" width="56" height="16" rx="8"/>
+  <text class="bt" x="1028" y="404" text-anchor="middle">all wells</text>
+  <text class="ts" x="1064" y="404">Waits for every</text>
+  <text class="ts" x="1064" y="420">well, runs once</text>
+
+  <!-- ============ Prepare inputs ============ -->
+  <rect class="man" x="35" y="290" width="340" height="160" rx="6"/>
+  <text class="tb" x="205" y="313" text-anchor="middle">Prepare input documents</text>
+  <g class="ts">
+    <text x="58" y="338">•  manifest</text>
+    <text x="58" y="357">•  config file</text>
+    <text x="58" y="376">•  registration manifest (optional)</text>
+    <text x="58" y="395">•  PSFs (optional, for deconvolution)</text>
+    <text x="58" y="414">•  control list + channel map (optional)</text>
+    <text x="58" y="433">•  CellProfiler pipeline (.cppipe)</text>
+  </g>
+  <path class="req" d="M205 450 V470"/>
+  <path class="req" d="M435 263 V470"/>
+  <path class="req" d="M535 263 V470"/>
+
+  <!-- ============ run_pipeline ============ -->
+  <rect class="cnf" x="35" y="470" width="615" height="715" rx="6"/>
+  <text class="tb" x="342" y="491" text-anchor="middle">Run the ‘run_pipeline’ workflow <tspan class="ts">(per well unless marked)</tspan></text>
+
+  <!-- Row A -->
+  <rect class="nf" x="35" y="503" width="193" height="55" rx="6"/>
+  <text class="t" x="131" y="536" text-anchor="middle">Flatfield estimation</text>
+  <rect class="nf" x="243" y="503" width="195" height="55" rx="6"/>
+  <text class="t" x="340" y="536" text-anchor="middle">Registration</text>
+  <rect class="nf" x="453" y="503" width="195" height="55" rx="6"/>
+  <use href="#cube" x="463" y="519" width="20" height="20"/>
+  <text class="t" x="560" y="536" text-anchor="middle">Deconvolution</text>
+
+  <!-- Row B -->
+  <rect class="nf" x="453" y="585" width="195" height="60" rx="6"/>
+  <use href="#cube" x="463" y="605" width="20" height="20"/>
+  <text class="t" x="560" y="610" text-anchor="middle">Segmentation</text>
+  <text class="t ti" x="560" y="631" text-anchor="middle">cells (+nuclei)</text>
+
+  <path class="opt" d="M131 558 V672"/>
+  <path class="opt" d="M340 558 V672"/>
+  <path class="opt" d="M550 558 V585"/>
+  <path class="req" d="M550 645 V672"/>
+
+  <!-- Row C: finalize -->
+  <rect class="nf" x="35" y="672" width="613" height="58" rx="6"/>
+  <use href="#cube" x="48" y="691" width="20" height="20"/>
+  <text class="t" x="352" y="695" text-anchor="middle">Finalize images <tspan class="ti">(apply flatfields &amp; registration, merge cycles,</tspan></text>
+  <text class="t ti" x="352" y="716" text-anchor="middle">max-project, demultiplex nuclear signals)</text>
+
+  <!-- Scaling band -->
+  <rect x="35" y="743" width="613" height="322" fill="#eaf6ef"/>
+  <text x="640" y="1041" text-anchor="end" font-size="14" font-weight="600" fill="#1f6b45">Intensity scaling</text>
+
+  <!-- Row D -->
+  <rect class="nf" x="35" y="755" width="403" height="50" rx="6"/>
+  <use href="#cube" x="48" y="770" width="20" height="20"/>
+  <text class="t" x="245" y="777" text-anchor="middle">Measure intensities on unscaled images</text>
+  <text class="ts ti" x="245" y="796" text-anchor="middle">per cell, per image, debris</text>
+  <path class="req" d="M200 730 V755"/>
+
+  <rect class="man" x="453" y="755" width="195" height="50" rx="6"/>
+  <text class="t" x="550" y="777" text-anchor="middle">Manual scaling factors</text>
+  <text class="ts ti" x="550" y="796" text-anchor="middle">(optional)</text>
+
+  <!-- Row E -->
+  <rect class="nf" x="35" y="832" width="365" height="58" rx="6"/>
+  <text class="t" x="200" y="856" text-anchor="middle">Estimate scaling factors <tspan class="ti">(autoscale)</tspan></text>
+  <text class="ts ti" x="200" y="876" text-anchor="middle">sigmoid fitted on control wells</text>
+  <rect class="badge" x="338" y="838" width="56" height="16" rx="8"/>
+  <text class="bt" x="366" y="850" text-anchor="middle">all wells</text>
+  <path class="opt" d="M200 805 V832"/>
+
+  <!-- Row F -->
+  <rect class="nf" x="35" y="912" width="365" height="58" rx="6"/>
+  <text class="t" x="200" y="936" text-anchor="middle">Cross-batch consensus <tspan class="ti">(optional)</tspan></text>
+  <text class="ts ti" x="200" y="956" text-anchor="middle">pool with earlier batches’ scaling_index.tsv</text>
+  <rect class="badge" x="338" y="918" width="56" height="16" rx="8"/>
+  <text class="bt" x="366" y="930" text-anchor="middle">all wells</text>
+  <path class="opt" d="M200 890 V912"/>
+
+  <!-- stop-after-scaling marker -->
+  <line class="stop" x1="35" y1="982" x2="400" y2="982"/>
+  <rect x="42" y="975" width="252" height="15" fill="#eaf6ef"/>
+  <text class="tx" x="46" y="986" fill="#c0392b">rn_stop_after_scaling_factors stops here</text>
+
+  <!-- Row G -->
+  <rect class="nf" x="35" y="995" width="335" height="55" rx="6"/>
+  <use href="#cube" x="48" y="1012" width="20" height="20"/>
+  <text class="t" x="202" y="1019" text-anchor="middle">Rescale images</text>
+  <text class="ts ti" x="202" y="1039" text-anchor="middle">skipped when no scaling is requested</text>
+  <path class="opt" d="M345 970 V995"/>
+  <!-- manual factors -> rescale (one hop over both the measurement lane at x=430 and the scaling lane at x=415) -->
+  <path class="opt" d="M550 805 V1022 H436 a13.5 13.5 0 0 0 -27 0 H370"/>
+
+  <!-- QC lane: unscaled measurements -> QC report -->
+  <path class="opt" d="M430 805 V1050 H600 V1080"/>
+
+  <!-- QC lane: scaling factors (and consensus) -> QC report -->
+  <path class="opt" d="M400 861 H415 V1065 H500 V1080"/>
+  <path class="optl" d="M400 941 H415"/>
+  <circle cx="415" cy="941" r="3" fill="#9d9fa2"/>
+
+  <!-- Row H -->
+  <rect class="nf" x="35" y="1080" width="193" height="90" rx="6"/>
+  <use href="#cube" x="45" y="1088" width="20" height="20"/>
+  <text class="t" x="138" y="1103" text-anchor="middle">Cell crops</text>
+  <text class="ts" x="131" y="1124" text-anchor="middle">one h5 per field,</text>
+  <text class="ts" x="131" y="1141" text-anchor="middle">one stack per cell, masks</text>
+  <text class="ts" x="131" y="1158" text-anchor="middle">as last 2 channels</text>
+
+  <rect class="nf" x="243" y="1080" width="195" height="90" rx="6"/>
+  <use href="#cube" x="253" y="1088" width="20" height="20"/>
+  <text class="t" x="348" y="1103" text-anchor="middle">CellProfiler</text>
+  <text class="ts" x="340" y="1124" text-anchor="middle">one zip per well, merged</text>
+  <text class="ts" x="340" y="1141" text-anchor="middle">to cells + image parquet</text>
+  <text class="ts" x="340" y="1158" text-anchor="middle">per plate</text>
+
+  <rect class="nf" x="453" y="1080" width="195" height="90" rx="6"/>
+  <text class="t" x="550" y="1103" text-anchor="middle">QC report</text>
+  <text class="ts" x="550" y="1124" text-anchor="middle">HTML report +</text>
+  <text class="ts" x="550" y="1141" text-anchor="middle">per-well QC table</text>
+  <rect class="badge" x="522" y="1149" width="56" height="16" rx="8"/>
+  <text class="bt" x="550" y="1161" text-anchor="middle">all wells</text>
+
+  <path class="opt" d="M130 1050 V1080"/>
+  <path class="req" d="M320 1050 V1080"/>
+
+  <!-- ============ Downstream of cell crops (manual) ============ -->
+  <rect class="man" x="35" y="1205" width="160" height="35" rx="6"/>
+  <text class="t" x="115" y="1228" text-anchor="middle">Training DINO</text>
+  <rect class="man" x="35" y="1255" width="160" height="35" rx="6"/>
+  <text class="t" x="115" y="1278" text-anchor="middle">DINO inference</text>
+  <rect class="man" x="35" y="1305" width="160" height="35" rx="6"/>
+  <text class="t" x="115" y="1328" text-anchor="middle">Features (h5ad)</text>
+  <path class="opt" d="M115 1170 V1205"/>
+  <path class="opt" d="M115 1240 V1255"/>
+  <path class="opt" d="M115 1290 V1305"/>
+
+  <!-- cell crops -> visualisation -->
+  <path class="opt" d="M215 1170 V1365 H737"/>
+  <!-- DINO features -> tglow-r (joins the CellProfiler lane; hops the crop lane) -->
+  <path class="optl" d="M195 1322 H209 a6 6 0 0 1 12 0 H690 V1198"/>
+  <!-- CellProfiler features -> tglow-r -->
+  <path class="req" d="M340 1170 V1198 H690 V532 H737"/>
+
+  <!-- ============ tglow-r ============ -->
+  <rect class="cr" x="737" y="470" width="423" height="715" rx="6"/>
+  <text class="tb" x="948" y="491" text-anchor="middle">Feature analysis (tglow-r)</text>
+
+  <rect class="r" x="737" y="505" width="423" height="55" rx="6"/>
+  <text class="t" x="948" y="538" text-anchor="middle">Read input, convert to TglowDataset</text>
+
+  <rect class="r" x="851" y="582" width="195" height="58" rx="6"/>
+  <text class="t" x="948" y="616" text-anchor="middle">Image QC</text>
+  <rect class="r" x="851" y="666" width="195" height="58" rx="6"/>
+  <text class="t" x="948" y="700" text-anchor="middle">Feature QC</text>
+  <rect class="r" x="851" y="750" width="195" height="58" rx="6"/>
+  <text class="t" x="948" y="784" text-anchor="middle">Cell QC</text>
+  <path class="req" d="M948 560 V582"/>
+  <path class="req" d="M948 640 V666"/>
+  <path class="req" d="M948 724 V750"/>
+  <path class="req" d="M948 808 V838"/>
+
+  <rect class="r" x="737" y="838" width="423" height="60" rx="6"/>
+  <text class="t" x="948" y="863" text-anchor="middle">BoxCox transform &amp; scaling</text>
+  <text class="t" x="948" y="884" text-anchor="middle">(skipped for DINO)</text>
+
+  <!-- direct BoxCox -> feature modelling, drawn first so the optional box sits on top of it -->
+  <path class="req" d="M982 898 V1009"/>
+
+  <!-- Optional: feature groups & eigenfeatures between BoxCox and feature modelling -->
+  <rect class="r" x="965" y="924" width="195" height="58" rx="6"/>
+  <text class="t" x="1062" y="948" text-anchor="middle">Feature groups &amp;</text>
+  <text class="t" x="1062" y="969" text-anchor="middle">eigenfeatures</text>
+  <path class="opt" d="M1062 898 V924"/>
+  <path class="opt" d="M1062 982 V1009"/>
+
+  <rect class="r" x="737" y="1009" width="158" height="58" rx="6"/>
+  <text class="t" x="816" y="1043" text-anchor="middle">PCA + UMAP</text>
+  <rect class="r" x="965" y="1009" width="195" height="58" rx="6"/>
+  <text class="t" x="1062" y="1043" text-anchor="middle">Feature modelling</text>
+  <rect class="r" x="737" y="1097" width="158" height="58" rx="6"/>
+  <text class="t" x="816" y="1131" text-anchor="middle">Clustering</text>
+  <rect class="r" x="965" y="1097" width="195" height="58" rx="6"/>
+  <text class="t" x="1062" y="1131" text-anchor="middle">Marker features</text>
+
+  <path class="req" d="M816 898 V1009"/>
+  <path class="req" d="M816 1067 V1097"/>
+  <path class="req" d="M1062 1067 V1097"/>
+  <path class="req" d="M895 1126 H965"/>
+
+  <!-- ============ Visualisation ============ -->
+  <rect class="cr" x="737" y="1240" width="423" height="155" rx="6"/>
+  <text class="tb" x="948" y="1262" text-anchor="middle">Visualisation</text>
+  <rect class="r" x="737" y="1280" width="158" height="115" rx="6"/>
+  <text class="t ti" x="816" y="1333" text-anchor="middle">(Interactive)</text>
+  <text class="t" x="816" y="1354" text-anchor="middle">plots</text>
+  <rect class="r" x="915" y="1280" width="245" height="115" rx="6"/>
+  <text class="t" x="1037" y="1333" text-anchor="middle">Representative cells</text>
+  <text class="t" x="1037" y="1354" text-anchor="middle">Marker plots</text>
+
+  <path class="req" d="M816 1155 V1240"/>
+  <path class="req" d="M1062 1155 V1240"/>
+</svg>

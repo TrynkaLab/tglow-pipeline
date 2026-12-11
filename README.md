@@ -22,7 +22,9 @@ The following readme gives a high level overview, for more detailed guide please
 
 Both stages are implemented as Nextflow workflows and can be run independently using `--workflow stage|run_pipeline`. 
 
-<img src="docs/workflow.png" style="width:50%; height:auto;">
+<p align="center">
+  <img src="docs/workflow.svg" width="50%" alt="tglow-pipeline workflow">
+</p>
 
 
 > Some steps in the pipeline require GPU's to be available. These are semgmentation and deconvolution. Deconvolution will not run without GPU. Segmentation (CellPose) will run, but we only reccomend this in cases where you are generating masks in 2D. In 3d the computational burden for large datasets will be too much for CPU. 
@@ -32,12 +34,13 @@ Both stages are implemented as Nextflow workflows and can be run independently u
 > If you dont want to run the pipeline on HPC but run it locally, supply `-profile local`.
 
 ## 1) stage
-Purpose: Stage Revity/PerkinElmer (currently Phenix or Operetta) acquisitions into a reproducible plate/row/col/field.ome.tiff structure and capture metadata (channel names, pixel sizes, channel order, original index files).
+Purpose: Stage Revity/PerkinElmer (currently Phenix or Operetta) or Nikon (ND2) acquisitions into a reproducible plate/row/col/field.ome.tiff structure and capture metadata (channel names, pixel sizes, channel order, original index files).
 
--> If you don't have a Phenix or Operetta export, you can skip this step, but will need to organize the images using your own script. See more details [here](https://trynkalab.github.io/software/tglow-pipeline/staging-data.html)
+-> If you don't have a Phenix, Operetta or Nikon ND2 export, you can skip this step, but will need to organize the images using your own script. See more details [here](https://trynkalab.github.io/software/tglow-pipeline/staging-data.html)
 
 Input:
-- PerkinElmer index.xml / index.idx.xml and raw instrument files (or manually organized raw files).
+- PerkinElmer index.xml / index.idx.xml and raw instrument files (or manually organized raw files), or
+- a folder of Nikon ND2 files, one per well (set via the manifest's `nd2_dir` column).
 
 Output:
 - plate_name/row/col/field.ome.tiff (with metadata)
