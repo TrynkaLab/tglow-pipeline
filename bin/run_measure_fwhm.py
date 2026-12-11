@@ -19,6 +19,8 @@ import tqdm
 import random
 from scipy.optimize import curve_fit
 from scipy.ndimage import maximum_filter1d
+# Same centring as the PSF (run_beads_to_psf.py sits next to this script, so it is importable)
+from run_beads_to_psf import psf_center_of_mass, border_mask
 
 # Logging
 logging.basicConfig(format='%(asctime)s %(message)s')
@@ -26,79 +28,6 @@ log = logging.getLogger(__name__)
 log.setLevel(logging.DEBUG)
 
 #--------------------------------------------------------------
-def filter_by_sd(data, sd_threshold=2):
-    """
-    Filter values within a specified standard deviation threshold and return their indexes.
-    
-    Parameters:
-    - data: array-like, the input data
-    - sd_threshold: float, the number of standard deviations to use as the threshold (default: 2)
-    
-    Returns:
-    - numpy array of indexes where values are within the SD threshold
-    """
-    
-    # Convert input to numpy array if it's not already
-    data = np.array(data)
-    
-    # Calculate mean and standard deviation
-    mean = np.mean(data)
-    std = np.std(data)
-    
-    # Calculate lower and upper bounds
-    lower_bound = mean - sd_threshold * std
-    upper_bound = mean + sd_threshold * std
-    
-    # Find indexes where values are within the bounds
-    indexes = np.where((data >= lower_bound) & (data <= upper_bound))[0]
-    
-    return indexes
-
-
-def mad_scores(x):
-    # x: iterable of numbers
-    x = list(x)
-    med = np.nanmedian(x)
-    abs_devs = [abs(v - med) for v in x]
-    mad = np.nanmedian(abs_devs)
-    if mad == 0:
-        # Avoid division by zero (all values equal or extremely tight)
-        return [0.0 for _ in x]
-    return [(v - med) / mad for v in x]
-
-def mask_by_mad(series, mad_threshold=2.5):
-    # indexes to keep within this column
-    idx_keep = filter_by_mad(series.values, mad_threshold=mad_threshold)
-    mask = np.zeros(len(series), dtype=bool)
-    mask[idx_keep] = True
-    return mask
-
-def filter_by_mad(data, mad_threshold=2.5):
-    """
-    Filter values within a specified MAD threshold and return their indexes.
-    
-    Parameters:
-    - data: array-like, the input data
-    - mad_threshold: float, the number of MADs to use as the threshold (default: 2.5)
-    
-    Returns:
-    - numpy array of indexes where values are within the MAD threshold
-    """
-    
-    # Convert input to numpy array if it's not already
-    data = np.array(data)
-    data = np.array(mad_scores(data))
-    
-    # Calculate lower and upper bounds (typically use 2.5 * MAD for ~99% coverage)
-    lower_bound = -mad_threshold
-    upper_bound = mad_threshold
-    
-    # Find indexes where values are within the bounds
-    indexes = np.where((data >= lower_bound) & (data <= upper_bound))[0]
-    
-    return indexes
-
-
 def plot_bead_slices_gaussian(stack, filename, pixel_width=0):
     """
     Plot and save orthogonal slices + Gaussian-fitted profiles to specified filename.
@@ -216,11 +145,10 @@ def plot_bead_slices_gaussian(stack, filename, pixel_width=0):
 
 def get_bead_crops_com(blobs_filtered, raw_img, xy_window):
     """
-    Extract bead crops from raw image based on filtered blob coordinates,
-    center them using center of mass, and return the list of centered bead crops
-    along with the mean background signal.
-        
-    :param blobs_filtered: ZYX positions of where to crop the beads
+    Extract bead crops from raw image based on filtered blob coordinates, center them using
+    center of mass, and return the list of centered bead crops, one per blob, in the same order.
+
+    :param blobs_filtered: YX positions (and blob sigma) of where to crop the beads
     :param raw_img: the image array with the beads, zyx
     :param xy_window: window size in pixels to crop around each bead center
     """
@@ -247,52 +175,44 @@ def get_bead_crops_com(blobs_filtered, raw_img, xy_window):
         bead_crops.append(cur_crop)
          
     log.info(f"Found {len(bead_crops)} raw beads in images")
-    
+
     beads_final = []
-    ref = bead_crops[0]
-
-    # Calculate the mean background signal using the outer 10% voxels in x and y
-    background_mask = []
-    background_mask.extend([ i for i in range(0, round(ref.shape[1]*0.1))])
-    background_mask.extend([i for i in range((ref.shape[1] - round(ref.shape[1]*0.1)), ref.shape[1])])
-
-    backgrounds=[]
-    for img in bead_crops:
-        backgrounds.append(np.percentile(img[:,background_mask, background_mask], 90))
-    background = np.mean(backgrounds)
 
     log.info("Centering bead crops on the center of mass")
-    
-    progress = tqdm.tqdm(total=len(bead_crops)-1, desc="Centering beads", unit="bead")
-    for img in bead_crops[1:len(bead_crops)]:
+
+    # Every bead: the blobs are the ones run_beads_to_psf.py put in the PSF, nothing is dropped here
+    progress = tqdm.tqdm(total=len(bead_crops), desc="Centering beads", unit="bead")
+    for img in bead_crops:
         progress.update(1)
         
-        img_cm = copy.deepcopy(img)
-        img_cm[img_cm < threshold_otsu(img_cm)] = 0
-        
-        # Calculate center of mass (z, y, x order)
-        com = center_of_mass(img_cm)
-                
-        # Target center (middle of stack)
-        center = np.round([img.shape[0]/2, img.shape[1]/2, img.shape[2]/2])
+        # Float, so the spline shift doesn't round / clip like it would in uint16
+        img = img.astype(np.float64)
+
+        # Centre of mass (z, y, x) of the bead's half max core, after subtracting the median of the
+        # outer 10% border: the same as run_beads_to_psf.py uses to centre the PSF. (An Otsu
+        # threshold can fall below the background, so the centre of mass is the middle of the crop)
+        com = psf_center_of_mass(img, border_mask(img.shape[1:]))
+
+        # Target center: the middle voxel, where fwhm() takes its profiles (shape // 2)
+        center = np.array(img.shape) // 2
 
         # Shift stack to center (order=3 for cubic interpolation)
         centered = shift(img, center-com)
         beads_final.append(centered)
-    
-    return beads_final, background
 
-def fwhm(stack, axis, pixel_width=0, mode='emperical'):
+    return beads_final
+
+def fwhm(stack, axis, pixel_width=0):
     """
-    Calculate FWHM along specified axis from stack center.
-    Assumes PSF peak is centered in middle of ZYX stack.
+    Calculate FWHM along specified axis from stack center, from a Gaussian fit (with offset) to
+    the line profile. Assumes PSF peak is centered in middle of ZYX stack.
     
     Parameters:
     - stack: np.ndarray shape (Z, Y, X) 
     - axis: 0=Z, 1=Y, 2=X
     - pixel_width: int, pixels added to each side of center
     
-    Returns: FWHM in pixels
+    Returns: (FWHM in pixels, fit parameters), (nan, nan) if the fit fails
     """
     
     axes_coords = [np.arange(s) for s in np.array(stack.shape)]
@@ -323,46 +243,17 @@ def fwhm(stack, axis, pixel_width=0, mode='emperical'):
                          axis=(0,1))
     
     
-    if mode == 'emperical':
-        # FWHM calculation with subpixel interpolation
-        half_max = np.max(profile) / 2
-        peak_idx = np.argmax(profile)
-        
-        # Left crossing
-        left_idxs = np.where(profile[:peak_idx] >= half_max)[0]
-        if len(left_idxs) == 0:
-            return np.nan
-        left_idx = left_idxs[0]
-        if left_idx > 0:
-            left_pos = left_idx - (half_max - profile[left_idx-1]) / (profile[left_idx] - profile[left_idx-1])
-        else:
-            left_pos = 0
-            
-        # Right crossing  
-        right_idxs = np.where(profile[peak_idx:] >= half_max)[0]
-        if len(right_idxs) == 0:
-            return np.nan
-        right_idx = peak_idx + right_idxs[-1]
-        if right_idx < len(profile) - 1:
-            right_pos = right_idx + (half_max - profile[right_idx]) / (profile[right_idx+1] - profile[right_idx])
-        else:
-            right_pos = len(profile) - 1    
-        
-        return right_pos - left_pos
-    elif mode == 'gaussian':
-        return fit_profile(profile, axes_coords[axis], init_sigma=2)
-    else:
-        raise ValueError("Invalid mode. Choose 'emperical' or 'gaussian'.") 
-    
+    return fit_profile(profile, axes_coords[axis], init_sigma=2)
+
 def gaussian(x, height, mu, sigma, offset=0):
     """1D Gaussian function: offset + height * exp(-(x-mu)^2 / (2*sigma^2))"""
     return offset + height * np.exp(-(x - mu)**2 / (2 * sigma**2))
 
 def fit_profile(profile, x, init_sigma=2):
-    """Fit Gaussian and return FWHM."""
+    """Fit Gaussian and return (FWHM, fit parameters); (nan, nan) if it can't be fitted."""
     if len(profile) < 5 or np.max(profile) <= 0:
-        return np.nan
-    
+        return np.nan, np.nan
+
     max_idx = np.argmax(profile)
     init_height = profile[max_idx]
     init_mu = x[max_idx]
@@ -416,8 +307,9 @@ if __name__ == "__main__":
     avail_iqs = [x for xs in reader.images.values() for x in xs]    
     i = 1
     
-    # Array to save the individual blobcrops
+    # Array to save the individual blobcrops, and per crop its field and blob position
     final_beads = []
+    bead_pos = []
     
     # Loop overal all images, and select the matching wells, read them, and fetch bead crops
     # Beads are registered against the first bead found
@@ -430,102 +322,62 @@ if __name__ == "__main__":
                 log.info(f"Reading image: {iq.to_string()}")
                 raw_img = reader.read_image(iq)   
                 
-                # Read previous filtered blobs used for making PSF, these should be valid 
-                # and non-overlapping.
+                # The blobs run_beads_to_psf.py put in the PSF (fields/<well>_f<field>_blobs_pos_filtered.tsv).
+                # All of them are measured: no further filtering here, so every row of fwhm_values.tsv
+                # is a PSF bead and can be matched to bead_snr.tsv on field, y and x.
                 # <well>_f<field>_ since psfgen pools wells; f<field>_ for older psfgen output
-                blobpath = f"{args.blobs}/{well}_f{iq.field}_blobs_pos_filtered.tsv"
+                prefix = f"{well}_f{iq.field}"
+                blobpath = f"{args.blobs}/{prefix}_blobs_pos_filtered.tsv"
                 if not os.path.exists(blobpath):
                     blobpath = f"{args.blobs}/f{iq.field}_blobs_pos_filtered.tsv"
-                blobs_df = pd.read_csv(blobpath, sep="\t", header=None, names=['y','x','r'])
-                blobs_filtered = blobs_df[['y','x','r']].to_numpy()
-                    
-                beads, background = get_bead_crops_com(blobs_filtered, raw_img, args.window)
+                # psfgen writes an empty table for a field none of whose beads made it into the PSF
+                blobs_filtered = np.loadtxt(blobpath, delimiter="\t", ndmin=2) if os.path.getsize(blobpath) > 0 else np.empty((0, 3))
+                if blobs_filtered.shape[0] == 0:
+                    log.info(f"No PSF beads in {blobpath}, skipping {prefix}")
+                    continue
+
+                beads = get_bead_crops_com(blobs_filtered, raw_img, args.window)
                 final_beads.extend(beads)
+                bead_pos.extend({"field": prefix, "y": y, "x": x} for y, x, _ in blobs_filtered)
                 i += 1
-    
+
+    if len(final_beads) == 0:
+        raise RuntimeError(f"No beads in the blob tables in {args.blobs}")
+
     #--------------------------------------------
-    # Calculate the intensity of the beads to identify outliers
-    bead_intensity_mean = []
+    # Calculate FWHM for all beads from a Gaussian fit
+    log.info(f"Calculating FWHM for all {len(final_beads)} beads")
+    fwhm_cols = ['fwhm_gau_z_px', 'fwhm_gau_y_px', 'fwhm_gau_x_px']
+    rows = []
+    for bead in tqdm.tqdm(final_beads, desc="fwhm", unit="bead"):
+        rows.append([fwhm(bead, axis=a)[0] for a in (0, 1, 2)])
+    result = pd.concat([pd.DataFrame(bead_pos), pd.DataFrame(rows, columns=fwhm_cols)], axis=1)
 
-    for cur_crop in final_beads:   
-        bead_intensity_mean.append(np.sum(cur_crop) / cur_crop.size)     
-
-    # Plot histogram of bead intensities
-    plot_histogram(bead_intensity_mean, f"{args.output}/stack_mean_intensity.png")
-    
-    # Filter beads by MAD
-    beads_to_keep = filter_by_mad(bead_intensity_mean, mad_threshold=3)
-    
-    log.info(f"Removing {len(final_beads) - len(beads_to_keep)} beads based on intensity filtering (>3 MADs)")
-    
-    final_beads = [final_beads[i] for i in beads_to_keep]
-    bead_intensity_mean = [bead_intensity_mean[i] for i in beads_to_keep]
-    
-    # Plot histogram of filtered bead intensities
-    plot_histogram(bead_intensity_mean, f"{args.output}/stack_mean_intensity_filtered.png")
-    
-    #--------------------------------------------
-    # Calculate FWHM for all beads using the emperical & gaussian approach
-    log.info("Calculating FWHM for all beads")
-    result = pd.DataFrame(columns=['fwhm_emp_z_px', 'fwhm_emp_y_px', 'fwhm_emp_x_px','fwhm_gau_z_px', 'fwhm_gau_y_px', 'fwhm_gau_x_px'])
-
-    progress = tqdm.tqdm(total=len(final_beads)-1, desc="fwhm", unit="bead")
-    for bead in final_beads:
-        progress.update(1)
-        
-        row = len(result)
-        result.loc[row, ['fwhm_emp_z_px', 'fwhm_emp_y_px', 'fwhm_emp_x_px']] = [fwhm(bead, axis=0), fwhm(bead, axis=1), fwhm(bead, axis=2)]
-        
-        for axis, col_prefix in [(0, 'fwhm_gau_z_px'), (1, 'fwhm_gau_y_px'), (2, 'fwhm_gau_x_px')]:
-            fwhm_val, popt = fwhm(bead, axis=axis, mode='gaussian')
-            result.loc[row, [col_prefix]] = fwhm_val
-
-    log.info("Unfiltered mean FWHM values (pixels):")
-    print(result[['fwhm_emp_z_px', 'fwhm_emp_y_px', 'fwhm_emp_x_px', 'fwhm_gau_z_px', 'fwhm_gau_y_px', 'fwhm_gau_x_px']].mean())
-    
     # Calculate the resolution in microns if pixel size is provided
     if args.pixel_size is not None:
-        result['fwhm_emp_z_micron'] = result['fwhm_emp_z_px'] * args.pixel_size[0]
-        result['fwhm_emp_y_micron'] = result['fwhm_emp_y_px'] * args.pixel_size[1]
-        result['fwhm_emp_x_micron'] = result['fwhm_emp_x_px'] * args.pixel_size[2]
-        result['fwhm_gau_z_micron'] = result['fwhm_gau_z_px'] * args.pixel_size[0]
-        result['fwhm_gau_y_micron'] = result['fwhm_gau_y_px'] * args.pixel_size[1]
-        result['fwhm_gau_x_micron'] = result['fwhm_gau_x_px'] * args.pixel_size[2]
-        log.info("Unfiltered mean FWHM values (microns):")
-        print(result[['fwhm_emp_z_micron', 'fwhm_emp_y_micron', 'fwhm_emp_x_micron', 'fwhm_gau_z_micron', 'fwhm_gau_y_micron', 'fwhm_gau_x_micron']].mean())
-    
+        for a, ps in zip(('z', 'y', 'x'), args.pixel_size):
+            result[f'fwhm_gau_{a}_micron'] = result[f'fwhm_gau_{a}_px'] * ps
+
     # Ensure numeric values
-    for col in result.columns:
+    for col in result.columns[3:]:
         result[col] = pd.to_numeric(result[col], errors='coerce')  # NaN for bad values
 
-    #------------------------------------------------------------------
-    # Remove outliers > 3 MAD deviations from the median for gaussian XYZ FWHM columns
-    cols_to_check = ['fwhm_gau_z_px', 'fwhm_gau_y_px', 'fwhm_gau_x_px']
-
-    # Calulate the combined mask over the 3 columns
-    mask = np.ones(len(result), dtype=bool)
-    for c in cols_to_check:
-        mask &= mask_by_mad(result[c], mad_threshold=3)
-
-    n_removed = (~mask).sum()
-    log.info(f"Removing {n_removed} outlier rows (>3 MADs) from FWHM results")
-
-    # Filter the beads and results
-    result_filtered = result[mask]
-    final_beads_filtered = [final_beads[i] for i in range(len(final_beads)) if mask[i]]
+    # A failed fit or a profile that never drops to half max is NaN; the summary skips those
+    stats = result.iloc[:, 3:].agg(['median', 'mean']).T
+    stats['n_nan'] = result.iloc[:, 3:].isna().sum()
+    log.info(f"FWHM over {len(result)} beads:\n{stats.round(3)}")
 
     result.to_csv(f"{args.output}/fwhm_values.tsv", sep="\t", index=False)
-    result_filtered.to_csv(f"{args.output}/fwhm_values_filtered.tsv", sep="\t", index=False)
 
     if args.pixel_size is not None:
-        plot_histogram_df(result_filtered[['fwhm_gau_z_micron', 'fwhm_gau_y_micron', 'fwhm_gau_x_micron']],
+        plot_histogram_df(result[['fwhm_gau_z_micron', 'fwhm_gau_y_micron', 'fwhm_gau_x_micron']],
                         filename=f"{args.output}/fwhm_gau_histogram_micron",
                         title_prefix="FWHM Gaussian",
                         bins=50,
                         xlabel=f"FWHM microns - channel {args.channel}",
                         ylabel="Number of beads")
     else:
-        plot_histogram_df(result_filtered[['fwhm_gau_z_px', 'fwhm_gau_y_px', 'fwhm_gau_x_px']],
+        plot_histogram_df(result[['fwhm_gau_z_px', 'fwhm_gau_y_px', 'fwhm_gau_x_px']],
                         filename=f"{args.output}/fwhm_gau_histogram_pixels",
                         title_prefix="FWHM Gaussian",
                         bins=50,
@@ -533,10 +385,10 @@ if __name__ == "__main__":
                         ylabel="Number of beads")
         
     #--------------------------------------------
-    # Plot 5 random bead profiles
-    sample = random.sample(range(0, len(final_beads_filtered)), min(5, len(final_beads_filtered)))
+    # Plot 5 random bead profiles, named by their row in fwhm_values.tsv
+    sample = random.sample(range(0, len(final_beads)), min(5, len(final_beads)))
     for i in sample:
-        plot_bead_slices_gaussian(final_beads_filtered[i], pixel_width=0, filename=f"{args.output}/bead_{i}")
+        plot_bead_slices_gaussian(final_beads[i], pixel_width=0, filename=f"{args.output}/bead_{i}")
 
     
     
